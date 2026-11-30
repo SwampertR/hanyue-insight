@@ -1,0 +1,62 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: hanyue-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  mysql:
+    image: mysql:8.0
+    container_name: hanyue-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_root_password}
+      MYSQL_DATABASE: ${GOV_DB_NAME:-finance_gov}
+      MYSQL_USER: ${GOV_DB_USER:-finance_gov_rw}
+      MYSQL_PASSWORD: ${GOV_DB_PASSWORD:-change_me_gov_password}
+    volumes:
+      - hanyue_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hanyue-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8010:8010"
+    volumes:
+      - hanyue_app_data:/var/lib/hanyue-insight
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: hanyue-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  hanyue_mysql_data:
+  hanyue_app_data:
