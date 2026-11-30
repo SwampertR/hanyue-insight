@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081319">
+  <title>金融问数 | 账号入口</title>
+  <link rel="stylesheet" href="/static/access.css?v=2">
+  <script src="/static/access.js?v=2" defer></script>
+</head>
+<body>
+  <canvas id="signal" aria-hidden="true"></canvas>
+  <main class="access">
+    <header class="masthead">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>金融问数</span>
+    </header>
+    <div class="visual">
+      <h1>金融问数</h1>
+      <p>业务数据分析平台</p>
+    </div>
+    <section class="entry" aria-labelledby="title">
+      <div class="entry-content">
+        <div class="switch" aria-label="账号操作">
+          <button type="button" data-intent="login" aria-pressed="true">登录</button>
+          <button type="button" data-intent="register" aria-pressed="false">注册</button>
+        </div>
+        <h2 id="title">登录账号</h2>
+        <form id="access-form">
+          <label for="username">账号</label>
+          <div class="auth-field">
+            <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+                   placeholder="请输入账号" minlength="4" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{3,31}"
+                   title="4 至 32 个字符，以英文字母开头，可包含数字和下划线" required>
+          </div>
+          <label for="password">密码</label>
+          <div class="auth-field">
+            <input id="password" name="password" type="password" autocomplete="current-password"
+                   placeholder="请输入密码" minlength="6" maxlength="128" required>
+          </div>
+          <div id="confirm-field" hidden>
+            <label for="confirm-password">确认密码</label>
+            <div class="auth-field">
+              <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password"
+                     placeholder="请再次输入密码" minlength="6" maxlength="128" required disabled>
+            </div>
+          </div>
+          <label for="code">图形验证码</label>
+          <div class="code-field">
+            <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                   placeholder="5 位字符" maxlength="5" pattern="[A-Za-z0-9]{5}" required>
+            <button id="refresh-code" type="button" aria-label="刷新图形验证码" title="刷新图形验证码">
+              <img id="challenge-image" alt="" width="128" height="45" hidden>
+              <span aria-hidden="true">&#8635;</span>
+            </button>
+          </div>
+          <p id="feedback" role="status" aria-live="polite"></p>
+          <button class="submit" id="submit" type="submit" disabled>
+            <span id="submit-label">登录工作台</span><span aria-hidden="true">&#8599;</span>
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
