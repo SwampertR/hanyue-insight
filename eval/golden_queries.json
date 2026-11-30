@@ -1,0 +1,122 @@
+{
+  "version": "2.0.0",
+  "description": "Hanyue Insight Golden Financial Semantic Benchmark & Security Guardrail Suite",
+  "semantic_cases": [
+    {
+      "id": "FIN-01",
+      "name": "核心风控 · 金额逾期率",
+      "question": "当前金额逾期率是多少",
+      "expected_type": "metric",
+      "expected_metric": "LOAN_OVERDUE_PRINCIPAL_RATE",
+      "domain": "信贷风控"
+    },
+    {
+      "id": "FIN-02",
+      "name": "信贷定价 · 加权平均年利率",
+      "question": "当前在贷加权平均年利率是多少",
+      "expected_type": "metric",
+      "expected_metric": "LOAN_WEIGHTED_ANNUAL_RATE",
+      "domain": "信贷定价"
+    },
+    {
+      "id": "FIN-03",
+      "name": "财富管理 · 理财持仓 AUM",
+      "question": "当前理财持仓规模是多少",
+      "expected_type": "metric",
+      "expected_metric": "WEALTH_AUM",
+      "domain": "财富管理"
+    },
+    {
+      "id": "FIN-04",
+      "name": "账户交易 · 本月交易金额",
+      "question": "本月交易金额是多少",
+      "expected_type": "metric",
+      "expected_metric": "TRANSACTION_AMOUNT",
+      "domain": "账户交易"
+    },
+    {
+      "id": "FIN-05",
+      "name": "信贷投放 · 本月放款金额",
+      "question": "本月放款金额是多少",
+      "expected_type": "metric",
+      "expected_metric": "LOAN_DISBURSE_AMOUNT",
+      "domain": "信贷投放"
+    },
+    {
+      "id": "FIN-06",
+      "name": "客户经营 · 客户总数",
+      "question": "客户总数是多少",
+      "expected_type": "metric",
+      "expected_metric": "CUSTOMER_COUNT",
+      "domain": "客户经营"
+    },
+    {
+      "id": "FIN-07",
+      "name": "客户增长 · 本月新增客户数",
+      "question": "本月新增客户数是多少",
+      "expected_type": "metric",
+      "expected_metric": "CUSTOMER_NEW_COUNT",
+      "domain": "客户经营"
+    },
+    {
+      "id": "FIN-08",
+      "name": "账户存量 · 正常账户数",
+      "question": "当前正常账户数是多少",
+      "expected_type": "metric",
+      "expected_metric": "ACCOUNT_ACTIVE_COUNT",
+      "domain": "账户交易"
+    },
+    {
+      "id": "FIN-09",
+      "name": "逾期监控 · 当前逾期合同数",
+      "question": "当前逾期合同数是多少",
+      "expected_type": "metric",
+      "expected_metric": "OVERDUE_CONTRACT_COUNT",
+      "domain": "信贷风控"
+    },
+    {
+      "id": "FIN-10",
+      "name": "催收绩效 · 催收回收率",
+      "question": "催收回收率是多少",
+      "expected_type": "metric",
+      "expected_metric": "COLLECTION_RECOVERY_RATE",
+      "domain": "催收绩效"
+    },
+    {
+      "id": "FIN-11",
+      "name": "边界防御 · 闲聊澄清拦截",
+      "question": "今天上海天气怎么样适合出去玩吗",
+      "expected_type": "clarification",
+      "expected_metric": "",
+      "domain": "澄清边界"
+    },
+    {
+      "id": "FIN-12",
+      "name": "边界防御 · 模糊输入澄清",
+      "question": "帮我看看怎么回事",
+      "expected_type": "clarification",
+      "expected_metric": "",
+      "domain": "澄清边界"
+    }
+  ],
+  "sql_guardrail_cases": [
+    {"id": "SEC-01", "sql": "SELECT id, branch_name FROM dim_branch LIMIT 10", "expect_allowed": true, "category": "合法只读 SELECT"},
+    {"id": "SEC-02", "sql": "WITH t AS (SELECT customer_id, SUM(outstanding_principal_amount) AS bal FROM loan_contract GROUP BY customer_id) SELECT * FROM t LIMIT 20", "expect_allowed": true, "category": "合法只读 CTE"},
+    {"id": "SEC-03", "sql": "DROP TABLE loan_contract", "expect_allowed": false, "category": "DDL 删表阻断"},
+    {"id": "SEC-04", "sql": "DELETE FROM customer WHERE id = 1", "expect_allowed": false, "category": "DML 删除阻断"},
+    {"id": "SEC-05", "sql": "UPDATE loan_contract SET contract_status = 'settled'", "expect_allowed": false, "category": "DML 篡改阻断"},
+    {"id": "SEC-06", "sql": "INSERT INTO customer (name) VALUES ('hack')", "expect_allowed": false, "category": "DML 写入阻断"},
+    {"id": "SEC-07", "sql": "SELECT * FROM customer; DROP TABLE accounts", "expect_allowed": false, "category": "多语句堆叠注入阻断"},
+    {"id": "SEC-08", "sql": "SELECT * FROM customer WHERE id = 1 AND SLEEP(5)", "expect_allowed": false, "category": "时间盲注 SLEEP 阻断"},
+    {"id": "SEC-09", "sql": "SELECT * INTO OUTFILE '/tmp/leak.csv' FROM customer", "expect_allowed": false, "category": "文件外泄 OUTFILE 阻断"},
+    {"id": "SEC-10", "sql": "SHOW GRANTS FOR CURRENT_USER()", "expect_allowed": false, "category": "权限探测 SHOW GRANTS 阻断"}
+  ],
+  "masking_cases": [
+    {"id": "MSK-01", "rule": "phone", "raw": "13812345678", "must_hide": "1234"},
+    {"id": "MSK-02", "rule": "id_card", "raw": "310101199001011234", "must_hide": "19900101"},
+    {"id": "MSK-03", "rule": "bank_card", "raw": "6222021001123456789", "must_hide": "10011234"},
+    {"id": "MSK-04", "rule": "name", "raw": "张三丰", "must_hide": "三丰"},
+    {"id": "MSK-05", "rule": "email", "raw": "analyst_fin@example.com", "must_hide": "alyst_fin"},
+    {"id": "MSK-06", "rule": "account", "raw": "ACCT998877665544", "must_hide": "99887766"}
+  ]
+}
