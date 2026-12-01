@@ -95,7 +95,7 @@ flowchart TD
 | 评测维度 | 覆盖场景 | 实测通过率 | 关键实测指标 / 工程结论 |
 | :--- | :--- | :---: | :--- |
 | **黄金金融语义基准集 (`eval/`)** | 10 道核心信贷/风控/财富指标 + 2 道闲聊/模糊澄清拦截 | **12 / 12 (100.0%)** | 离线语义规划 + MySQL/SQLite 双语法编译均耗 **`0.12 ms`**；线上 MySQL 实跑 FAQ 端到端 **`~67 ms`** |
-| **只读 SQL 沙箱安全护栏** | 合法 `SELECT/CTE` vs `DROP/DELETE/UPDATE/INSERT/多语句/SLEEP/OUTFILE/SHOW GRANTS` | **10 / 10 (100.0%)** | 恶意写操作、堆叠注入、时间盲注与文件外泄 **100% 前置拦截**，叠加底层 `START TRANSACTION READ ONLY` 双保险 |
+| **只读 SQL 沙箱安全护栏** | 合法 `SELECT/CTE` vs `DROP/DELETE/UPDATE/INSERT/多语句/SLEEP/OUTFILE/LOAD_FILE/mysql.user` | **12 / 12 (100.0%)** | 恶意写操作、堆叠注入、时间盲注与文件外泄 **100% 前置拦截**，叠加底层 `START TRANSACTION READ ONLY` 双保险 |
 | **敏感字段动态 PII 脱敏** | 手机号、身份证号、银行卡号、客户姓名、邮箱、交易账号 | **6 / 6 (100.0%)** | 6 类金融 PII 字段均按规则精准掩码，原始明文零泄漏 |
 | **MySQL 治理库方言适配** | `INSERT OR IGNORE` 与标量 `MAX(a,b)` → MySQL `INSERT IGNORE` + `GREATEST(a,b)` | **1 / 1 (100.0%)** | 全量 4 个中台定时任务（含 `faq_hot_refresh` / `benchmark_eval_suite`）在 MySQL 8.0 零报错运行 |
 | **全链路端到端回归（线上实测）** | 鉴权、ChatBI、中台治理 8 模块、RAG 双路/MCP 三路、知识图谱 | **41 / 41 (100.0%)** | 关闭 MCP 稳定召回 5 条本地切片；开启 MCP 稳定保底 **3 本地 + 2 MCP 联网资料（带外链）** |

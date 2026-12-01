@@ -95,7 +95,7 @@ The repository ships with a standalone golden dataset [eval/golden_queries.json]
 | Suite | Coverage | Pass Rate | Measured Latency & Engineering Outcome |
 | :--- | :--- | :---: | :--- |
 | **Golden Financial Semantic Suite (`eval/`)** | 10 core credit/risk/wealth metrics + 2 out-of-scope clarification guards | **12 / 12 (100.0%)** | **`0.12 ms`** avg offline plan + dual MySQL/SQLite compile; **`~67 ms`** live MySQL FAQ end-to-end |
-| **SQL Sandbox Security Guardrails** | Valid `SELECT/CTE` vs `DROP/DELETE/UPDATE/INSERT/Multi-stmt/SLEEP/OUTFILE/SHOW GRANTS` | **10 / 10 (100.0%)** | **100%** destructive/injection queries blocked pre-execution + `START TRANSACTION READ ONLY` |
+| **SQL Sandbox Security Guardrails** | Valid `SELECT/CTE` vs `DROP/DELETE/UPDATE/INSERT/Multi-stmt/SLEEP/OUTFILE/LOAD_FILE/mysql.user` | **12 / 12 (100.0%)** | **100%** destructive/injection queries blocked pre-execution + `START TRANSACTION READ ONLY` |
 | **Dynamic PII Column Masking** | Phone, ID Card, Bank Card, Name, Email, Account No | **6 / 6 (100.0%)** | Zero raw PII leaks across all 6 financial field types |
 | **MySQL Governance Dialect Adapter** | `INSERT OR IGNORE` + scalar `MAX(a,b)` → `INSERT IGNORE` + `GREATEST(a,b)` | **1 / 1 (100.0%)** | All 4 scheduled governance jobs execute cleanly on MySQL 8.0 |
 | **Live End-to-End Regression** | Auth, ChatBI, 8 Governance Modules, Dual/MCP 3-way RAG, KG | **41 / 41 (100.0%)** | MCP OFF = 5 local chunks; MCP ON = guaranteed 3 local + 2 web docs with live URLs |
