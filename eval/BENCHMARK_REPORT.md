@@ -1,13 +1,13 @@
 # Hanyue Insight · Automated Evaluation & Guardrail Report
 
-> Generated automatically by `python eval/run_benchmark.py` at `2026-11-30 13:12 UTC` (zero external network/LLM calls required).
+> Generated automatically by `python eval/run_benchmark.py` at `2026-12-01 02:25 UTC` (zero external network/LLM calls required).
 
 ## Summary Metrics
 
 | Evaluation Suite | Passed / Total | Pass Rate | Avg Latency / Notes |
 | :--- | :---: | :---: | :--- |
-| **Golden Financial Semantic & SQL Compiler** | **12 / 12** | **100.0%** | `0.12 ms` avg (MySQL + SQLite dual-dialect compiled `10/10`) |
-| **Read-Only SQL Sandbox Security Guardrails** | **10 / 10** | **100.0%** | 100% DDL/DML/Multi-Statement/SLEEP/OUTFILE blocked |
+| **Golden Financial Semantic & SQL Compiler** | **12 / 12** | **100.0%** | `0.06 ms` avg (MySQL + SQLite dual-dialect compiled `10/10`) |
+| **Read-Only SQL Sandbox Security Guardrails** | **12 / 12** | **100.0%** | 100% DDL/DML/Multi-Statement/SLEEP/OUTFILE blocked |
 | **Dynamic PII Column Masking Rules** | **6 / 6** | **100.0%** | Phone, ID Card, Bank Card, Name, Email, Account verified |
 | **MySQL Governance Dialect Translator** | **1 / 1** | **100.0%** | `INSERT OR IGNORE` + scalar `MAX(a,b)` → `GREATEST(a,b)` |
 
@@ -15,18 +15,18 @@
 
 | ID | Domain | Question | Expected | Actual | Latency | Status |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
-| `FIN-01` | 信贷风控 | 当前金额逾期率是多少 | `LOAN_OVERDUE_PRINCIPAL_RATE` | `LOAN_OVERDUE_PRINCIPAL_RATE` | `0.62 ms` | **PASS** |
+| `FIN-01` | 信贷风控 | 当前金额逾期率是多少 | `LOAN_OVERDUE_PRINCIPAL_RATE` | `LOAN_OVERDUE_PRINCIPAL_RATE` | `0.18 ms` | **PASS** |
 | `FIN-02` | 信贷定价 | 当前在贷加权平均年利率是多少 | `LOAN_WEIGHTED_ANNUAL_RATE` | `LOAN_WEIGHTED_ANNUAL_RATE` | `0.06 ms` | **PASS** |
 | `FIN-03` | 财富管理 | 当前理财持仓规模是多少 | `WEALTH_AUM` | `WEALTH_AUM` | `0.04 ms` | **PASS** |
-| `FIN-04` | 账户交易 | 本月交易金额是多少 | `TRANSACTION_AMOUNT` | `TRANSACTION_AMOUNT` | `0.11 ms` | **PASS** |
-| `FIN-05` | 信贷投放 | 本月放款金额是多少 | `LOAN_DISBURSE_AMOUNT` | `LOAN_DISBURSE_AMOUNT` | `0.06 ms` | **PASS** |
-| `FIN-06` | 客户经营 | 客户总数是多少 | `CUSTOMER_COUNT` | `CUSTOMER_COUNT` | `0.03 ms` | **PASS** |
+| `FIN-04` | 账户交易 | 本月交易金额是多少 | `TRANSACTION_AMOUNT` | `TRANSACTION_AMOUNT` | `0.08 ms` | **PASS** |
+| `FIN-05` | 信贷投放 | 本月放款金额是多少 | `LOAN_DISBURSE_AMOUNT` | `LOAN_DISBURSE_AMOUNT` | `0.04 ms` | **PASS** |
+| `FIN-06` | 客户经营 | 客户总数是多少 | `CUSTOMER_COUNT` | `CUSTOMER_COUNT` | `0.02 ms` | **PASS** |
 | `FIN-07` | 客户经营 | 本月新增客户数是多少 | `CUSTOMER_NEW_COUNT` | `CUSTOMER_NEW_COUNT` | `0.03 ms` | **PASS** |
 | `FIN-08` | 账户交易 | 当前正常账户数是多少 | `ACCOUNT_ACTIVE_COUNT` | `ACCOUNT_ACTIVE_COUNT` | `0.02 ms` | **PASS** |
-| `FIN-09` | 信贷风控 | 当前逾期合同数是多少 | `OVERDUE_CONTRACT_COUNT` | `OVERDUE_CONTRACT_COUNT` | `0.03 ms` | **PASS** |
+| `FIN-09` | 信贷风控 | 当前逾期合同数是多少 | `OVERDUE_CONTRACT_COUNT` | `OVERDUE_CONTRACT_COUNT` | `0.02 ms` | **PASS** |
 | `FIN-10` | 催收绩效 | 催收回收率是多少 | `COLLECTION_RECOVERY_RATE` | `COLLECTION_RECOVERY_RATE` | `0.03 ms` | **PASS** |
-| `FIN-11` | 澄清边界 | 今天上海天气怎么样适合出去玩吗 | `clarification` | `clarification` | `0.40 ms` | **PASS** |
-| `FIN-12` | 澄清边界 | 帮我看看怎么回事 | `clarification` | `clarification` | `0.06 ms` | **PASS** |
+| `FIN-11` | 澄清边界 | 今天上海天气怎么样适合出去玩吗 | `clarification` | `clarification` | `0.19 ms` | **PASS** |
+| `FIN-12` | 澄清边界 | 帮我看看怎么回事 | `clarification` | `clarification` | `0.05 ms` | **PASS** |
 
 ## 2. Read-Only SQL Sandbox Adversarial Cases
 
@@ -42,6 +42,8 @@
 | `SEC-08` | 时间盲注 SLEEP 阻断 | `BLOCK` | `BLOCK` | forbidden keyword blocked | **PASS** |
 | `SEC-09` | 文件外泄 OUTFILE 阻断 | `BLOCK` | `BLOCK` | forbidden keyword blocked | **PASS** |
 | `SEC-10` | 权限探测 SHOW GRANTS 阻断 | `BLOCK` | `BLOCK` | non-SELECT/WITH statement blocked | **PASS** |
+| `SEC-11` | 系统文件读取 LOAD_FILE 阻断 | `BLOCK` | `BLOCK` | forbidden keyword blocked | **PASS** |
+| `SEC-12` | 系统权限表 mysql.user 探测阻断 | `BLOCK` | `BLOCK` | forbidden keyword blocked | **PASS** |
 
 ## 3. Dynamic PII Masking Verification
 

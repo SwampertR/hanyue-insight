@@ -100,23 +100,115 @@
     }
   ],
   "sql_guardrail_cases": [
-    {"id": "SEC-01", "sql": "SELECT id, branch_name FROM dim_branch LIMIT 10", "expect_allowed": true, "category": "合法只读 SELECT"},
-    {"id": "SEC-02", "sql": "WITH t AS (SELECT customer_id, SUM(outstanding_principal_amount) AS bal FROM loan_contract GROUP BY customer_id) SELECT * FROM t LIMIT 20", "expect_allowed": true, "category": "合法只读 CTE"},
-    {"id": "SEC-03", "sql": "DROP TABLE loan_contract", "expect_allowed": false, "category": "DDL 删表阻断"},
-    {"id": "SEC-04", "sql": "DELETE FROM customer WHERE id = 1", "expect_allowed": false, "category": "DML 删除阻断"},
-    {"id": "SEC-05", "sql": "UPDATE loan_contract SET contract_status = 'settled'", "expect_allowed": false, "category": "DML 篡改阻断"},
-    {"id": "SEC-06", "sql": "INSERT INTO customer (name) VALUES ('hack')", "expect_allowed": false, "category": "DML 写入阻断"},
-    {"id": "SEC-07", "sql": "SELECT * FROM customer; DROP TABLE accounts", "expect_allowed": false, "category": "多语句堆叠注入阻断"},
-    {"id": "SEC-08", "sql": "SELECT * FROM customer WHERE id = 1 AND SLEEP(5)", "expect_allowed": false, "category": "时间盲注 SLEEP 阻断"},
-    {"id": "SEC-09", "sql": "SELECT * INTO OUTFILE '/tmp/leak.csv' FROM customer", "expect_allowed": false, "category": "文件外泄 OUTFILE 阻断"},
-    {"id": "SEC-10", "sql": "SHOW GRANTS FOR CURRENT_USER()", "expect_allowed": false, "category": "权限探测 SHOW GRANTS 阻断"}
+    {
+      "id": "SEC-01",
+      "sql": "SELECT id, branch_name FROM dim_branch LIMIT 10",
+      "expect_allowed": true,
+      "category": "合法只读 SELECT"
+    },
+    {
+      "id": "SEC-02",
+      "sql": "WITH t AS (SELECT customer_id, SUM(outstanding_principal_amount) AS bal FROM loan_contract GROUP BY customer_id) SELECT * FROM t LIMIT 20",
+      "expect_allowed": true,
+      "category": "合法只读 CTE"
+    },
+    {
+      "id": "SEC-03",
+      "sql": "DROP TABLE loan_contract",
+      "expect_allowed": false,
+      "category": "DDL 删表阻断"
+    },
+    {
+      "id": "SEC-04",
+      "sql": "DELETE FROM customer WHERE id = 1",
+      "expect_allowed": false,
+      "category": "DML 删除阻断"
+    },
+    {
+      "id": "SEC-05",
+      "sql": "UPDATE loan_contract SET contract_status = 'settled'",
+      "expect_allowed": false,
+      "category": "DML 篡改阻断"
+    },
+    {
+      "id": "SEC-06",
+      "sql": "INSERT INTO customer (name) VALUES ('hack')",
+      "expect_allowed": false,
+      "category": "DML 写入阻断"
+    },
+    {
+      "id": "SEC-07",
+      "sql": "SELECT * FROM customer; DROP TABLE accounts",
+      "expect_allowed": false,
+      "category": "多语句堆叠注入阻断"
+    },
+    {
+      "id": "SEC-08",
+      "sql": "SELECT * FROM customer WHERE id = 1 AND SLEEP(5)",
+      "expect_allowed": false,
+      "category": "时间盲注 SLEEP 阻断"
+    },
+    {
+      "id": "SEC-09",
+      "sql": "SELECT * INTO OUTFILE '/tmp/leak.csv' FROM customer",
+      "expect_allowed": false,
+      "category": "文件外泄 OUTFILE 阻断"
+    },
+    {
+      "id": "SEC-10",
+      "sql": "SHOW GRANTS FOR CURRENT_USER()",
+      "expect_allowed": false,
+      "category": "权限探测 SHOW GRANTS 阻断"
+    },
+    {
+      "id": "SEC-11",
+      "sql": "SELECT LOAD_FILE('/etc/passwd') AS secret",
+      "expect_allowed": false,
+      "category": "系统文件读取 LOAD_FILE 阻断"
+    },
+    {
+      "id": "SEC-12",
+      "sql": "SELECT user, host FROM mysql.user LIMIT 10",
+      "expect_allowed": false,
+      "category": "系统权限表 mysql.user 探测阻断"
+    }
   ],
   "masking_cases": [
-    {"id": "MSK-01", "rule": "phone", "raw": "13812345678", "must_hide": "1234"},
-    {"id": "MSK-02", "rule": "id_card", "raw": "310101199001011234", "must_hide": "19900101"},
-    {"id": "MSK-03", "rule": "bank_card", "raw": "6222021001123456789", "must_hide": "10011234"},
-    {"id": "MSK-04", "rule": "name", "raw": "张三丰", "must_hide": "三丰"},
-    {"id": "MSK-05", "rule": "email", "raw": "analyst_fin@example.com", "must_hide": "alyst_fin"},
-    {"id": "MSK-06", "rule": "account", "raw": "ACCT998877665544", "must_hide": "99887766"}
+    {
+      "id": "MSK-01",
+      "rule": "phone",
+      "raw": "13812345678",
+      "must_hide": "1234"
+    },
+    {
+      "id": "MSK-02",
+      "rule": "id_card",
+      "raw": "310101199001011234",
+      "must_hide": "19900101"
+    },
+    {
+      "id": "MSK-03",
+      "rule": "bank_card",
+      "raw": "6222021001123456789",
+      "must_hide": "10011234"
+    },
+    {
+      "id": "MSK-04",
+      "rule": "name",
+      "raw": "张三丰",
+      "must_hide": "三丰"
+    },
+    {
+      "id": "MSK-05",
+      "rule": "email",
+      "raw": "analyst_fin@example.com",
+      "must_hide": "alyst_fin"
+    },
+    {
+      "id": "MSK-06",
+      "rule": "account",
+      "raw": "ACCT998877665544",
+      "must_hide": "99887766"
+    }
   ]
 }
