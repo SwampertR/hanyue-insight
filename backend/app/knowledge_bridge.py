@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from .auth import admin_account, current_account
 from .gov_mysql import is_gov_mysql_enabled
-from .governance import gov_db, now_iso
+from .governance import get_user_effective_groups, gov_db, now_iso
 from .governance_ext import record_audit
 
 logger = logging.getLogger("finance_qa.knowledge_bridge")
@@ -61,11 +61,60 @@ def _optional_account(request: Request) -> dict[str, Any] | None:
         return None
 
 
+KB_DOMAINS: list[dict[str, str]] = [
+    {
+        "code": "finance",
+        "name": "金融制度与财报",
+        "short_name": "金融制度",
+        "partition": "dom_finance",
+        "description": "上市银行财报、信贷风控五级分类、拨备覆盖率与私募资管合规制度",
+    },
+    {
+        "code": "schedule",
+        "name": "研发调度组件",
+        "short_name": "研发调度",
+        "partition": "dom_schedule",
+        "description": "JCS-Schedule 分布式调度框架、分片广播、心跳检测、故障转移与告警 SOP（受限研发域）",
+    },
+    {
+        "code": "product",
+        "name": "产品使用手册",
+        "short_name": "产品手册",
+        "partition": "dom_product",
+        "description": "越界问数与企业级数据中台产品指南、语义层配置、权限申请与 API 对接",
+    },
+    {
+        "code": "hr",
+        "name": "员工手册与行政",
+        "short_name": "员工手册",
+        "partition": "dom_hr",
+        "description": "员工考勤、年假/病假/调休流程、差旅住宿报销标准、试用期与绩效晋升制度",
+    },
+]
+KB_DOMAIN_BY_CODE: dict[str, dict[str, str]] = {d["code"]: d for d in KB_DOMAINS}
+DEFAULT_KB_DOMAIN = "finance"
+
+
+def _normalize_domain(raw: str | None, *, allow_auto: bool = False) -> str:
+    v = (raw or "").strip().lower()
+    if not v or v in ("auto", "all", "*"):
+        return "auto" if allow_auto else DEFAULT_KB_DOMAIN
+    if v in KB_DOMAIN_BY_CODE:
+        return v
+    return "auto" if allow_auto else DEFAULT_KB_DOMAIN
+
+
+def _domain_label(code: str | None) -> str:
+    c = _normalize_domain(code, allow_auto=False)
+    return KB_DOMAIN_BY_CODE[c]["name"]
+
+
 KB_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS kb_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     group_name TEXT NOT NULL UNIQUE,
     group_desc TEXT NOT NULL DEFAULT '',
+    domain_code TEXT NOT NULL DEFAULT 'finance',
     is_default INTEGER NOT NULL DEFAULT 0,
     owner_group TEXT NOT NULL DEFAULT 'trial_readonly',
     visibility TEXT NOT NULL DEFAULT 'public',
@@ -93,43 +142,101 @@ CREATE TABLE IF NOT EXISTS kb_units (
 """
 
 DEFAULT_KB_GROUPS = [
-    ("默认金融知识组", "未指定分类的通用金融资料与制度默认归属组（系统保留，不可删除）", 1, "trial_readonly", "public"),
-    ("上市银行财报组", "收录招商银行、平安银行等上市金融机构定期季报、年报与业绩摘要", 0, "wealth_trade", "public"),
-    ("私募与资管合规组", "收录私募基金投教问答、资管新规、理财产品风险揭示与消保办法", 0, "wealth_trade", "public"),
-    ("信贷风控制度组", "收录商业银行贷款五级分类、拨备覆盖率监管口径与不良资产处置手册", 0, "credit_risk", "restricted"),
+    ("默认金融知识组", "未指定分类的通用金融资料与制度默认归属组（系统保留，不可删除）", "finance", 1, "trial_readonly", "public"),
+    ("上市银行财报组", "收录招商银行、平安银行等上市金融机构定期季报、年报与业绩摘要", "finance", 0, "wealth_trade", "public"),
+    ("私募与资管合规组", "收录私募基金投教问答、资管新规、理财产品风险揭示与消保办法", "finance", 0, "wealth_trade", "public"),
+    ("信贷风控制度组", "收录商业银行贷款五级分类、拨备覆盖率监管口径与不良资产处置手册", "finance", 0, "credit_risk", "restricted"),
+    ("研发调度组件组", "收录 JCS-Schedule 分布式任务调度架构、分片广播、执行器心跳、故障转移与死信告警规范（受限访问）", "schedule", 0, "credit_risk", "restricted"),
+    ("产品使用手册组", "收录越界问数平台操作指南、NL2SQL 语义层、权限组管理与多域知识库接入文档", "product", 0, "trial_readonly", "public"),
+    ("员工手册与行政制度组", "收录员工考勤打卡、年假/病假/调休流程、差旅报销标准与绩效晋升管理规范", "hr", 0, "trial_readonly", "public"),
 ]
 
 # Track user-selected group_id for newly uploaded document titles so sync binds them accurately
 _PENDING_DOC_GROUP: dict[str, int] = {}
+_DOMAIN_MIGRATED = False
+
+
+def _ensure_domain_column(db) -> None:
+    global _DOMAIN_MIGRATED
+    if _DOMAIN_MIGRATED:
+        return
+    try:
+        if is_gov_mysql_enabled():
+            rows = db.execute("SHOW COLUMNS FROM kb_groups LIKE 'domain_code'").fetchall()
+            if not rows:
+                db.execute("ALTER TABLE kb_groups ADD COLUMN domain_code VARCHAR(32) NOT NULL DEFAULT 'finance' AFTER group_desc")
+        else:
+            cols = [r[1] if not isinstance(r, dict) else r.get("name") for r in db.execute("PRAGMA table_info(kb_groups)").fetchall()]
+            if "domain_code" not in cols:
+                db.execute("ALTER TABLE kb_groups ADD COLUMN domain_code TEXT NOT NULL DEFAULT 'finance'")
+        db.execute("UPDATE kb_groups SET domain_code = 'finance' WHERE domain_code IS NULL OR domain_code = ''")
+        _DOMAIN_MIGRATED = True
+    except Exception as exc:
+        logger.warning("ensure kb_groups.domain_code skipped: %s", exc)
 
 
 def init_knowledge_store() -> None:
     now = now_iso()
     with closing(gov_db()) as db:
         db.executescript(KB_SCHEMA_SQL)
-        cnt = db.execute("SELECT COUNT(*) FROM kb_groups").fetchone()[0]
-        if cnt == 0:
-            for gname, gdesc, is_def, owner_g, vis in DEFAULT_KB_GROUPS:
-                db.execute(
-                    """
-                    INSERT OR IGNORE INTO kb_groups
-                    (group_name, group_desc, is_default, owner_group, visibility, created_by, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 'yuehan', ?, ?)
-                    """,
-                    (gname, gdesc, is_def, owner_g, vis, now, now),
-                )
+        _ensure_domain_column(db)
+        for gname, gdesc, dcode, is_def, owner_g, vis in DEFAULT_KB_GROUPS:
+            db.execute(
+                """
+                INSERT OR IGNORE INTO kb_groups
+                (group_name, group_desc, domain_code, is_default, owner_group, visibility, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'yuehan', ?, ?)
+                """,
+                (gname, gdesc, dcode, is_def, owner_g, vis, now, now),
+            )
         db.commit()
 
 
-def _infer_group_id(db, title: str, category: str) -> int:
+def _resolve_user_kb_rbac(
+    account: dict[str, Any] | None,
+    groups: list[dict[str, Any]],
+) -> tuple[list[int] | None, list[str] | None, bool, set[str]]:
+    """Server-side RBAC: compute (allowed_group_ids, allowed_domains, allow_legacy_finance, effective_perm_groups).
+    Admin returns (None, None, True, {'super_admin'}) meaning unrestricted full access.
+    """
+    if account and account.get("role") == "admin":
+        return None, None, True, {"super_admin"}
+    if account and account.get("username"):
+        eff = set(get_user_effective_groups(str(account["username"]), str(account.get("role") or "viewer")))
+    else:
+        eff = {"trial_readonly"}
+    allowed_gids: list[int] = []
+    allowed_doms: set[str] = set()
+    for g in groups:
+        vis = str(g.get("visibility") or "public").lower()
+        owner = str(g.get("owner_group") or "trial_readonly")
+        if vis == "public" or owner in eff or "super_admin" in eff:
+            allowed_gids.append(int(g["id"]))
+            allowed_doms.add(_normalize_domain(g.get("domain_code"), allow_auto=False))
+    sorted_doms = [d["code"] for d in KB_DOMAINS if d["code"] in allowed_doms]
+    return allowed_gids, sorted_doms, ("finance" in allowed_doms), eff
+
+
+def _infer_group_id(db, title: str, category: str, domain_hint: str | None = None) -> int:
     if title in _PENDING_DOC_GROUP:
         gid = _PENDING_DOC_GROUP[title]
         row = db.execute("SELECT id FROM kb_groups WHERE id = ?", (gid,)).fetchone()
         if row:
             return int(row["id"])
+    dom = _normalize_domain(domain_hint, allow_auto=True)
+    if dom in ("schedule", "product", "hr"):
+        row = db.execute("SELECT id FROM kb_groups WHERE domain_code = ? ORDER BY id ASC LIMIT 1", (dom,)).fetchone()
+        if row:
+            return int(row["id"])
     low = f"{title} {category}".lower()
     target_name = "默认金融知识组"
-    if any(k in low for k in ("报告", "年报", "季报", "银行", "茅台", "财报")):
+    if any(k in low for k in ("jcs-schedule", "xxl-job", "调度", "分片广播", "执行器", "cron")):
+        target_name = "研发调度组件组"
+    elif any(k in low for k in ("产品手册", "使用手册", "越界问数", "数据中台", "操作指南")):
+        target_name = "产品使用手册组"
+    elif any(k in low for k in ("员工手册", "考勤", "年假", "差旅", "报销", "行政", "hr")):
+        target_name = "员工手册与行政制度组"
+    elif any(k in low for k in ("报告", "年报", "季报", "银行", "茅台", "财报")):
         target_name = "上市银行财报组"
     elif any(k in low for k in ("私募", "基金", "理财", "资管", "合规", "投教", "消保")):
         target_name = "私募与资管合规组"
@@ -140,6 +247,31 @@ def _infer_group_id(db, title: str, category: str) -> int:
         return int(row["id"])
     row = db.execute("SELECT id FROM kb_groups ORDER BY is_default DESC, id ASC LIMIT 1").fetchone()
     return int(row["id"]) if row else 1
+
+
+def _resolve_upload_target(
+    group_id: int | None,
+    domain_code: str | None,
+    stem: str,
+) -> tuple[int, str]:
+    """Resolve authoritative (kb_group_id, domain_code) for document upload/import."""
+    init_knowledge_store()
+    req_dom = _normalize_domain(domain_code, allow_auto=True)
+    with closing(gov_db()) as db:
+        if group_id:
+            row = db.execute("SELECT id, domain_code FROM kb_groups WHERE id = ?", (int(group_id),)).fetchone()
+            if row:
+                g_dom = _normalize_domain(row["domain_code"], allow_auto=False)
+                return int(row["id"]), g_dom
+        if req_dom != "auto":
+            row = db.execute("SELECT id, domain_code FROM kb_groups WHERE domain_code = ? ORDER BY id ASC LIMIT 1", (req_dom,)).fetchone()
+            if row:
+                return int(row["id"]), req_dom
+        gid = _infer_group_id(db, stem, "", domain_hint=None if req_dom == "auto" else req_dom)
+        row = db.execute("SELECT id, domain_code FROM kb_groups WHERE id = ?", (gid,)).fetchone()
+        if row:
+            return int(row["id"]), _normalize_domain(row["domain_code"], allow_auto=False)
+        return gid, DEFAULT_KB_DOMAIN
 
 
 def _pre_register_unit(
@@ -194,6 +326,7 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
                 chunks = int(d.get("chunk_count") or 0)
                 chars = int(d.get("char_count") or 0)
                 cat = str(d.get("category") or "金融资料")
+                doc_dom = _normalize_domain(d.get("domain"), allow_auto=True)
                 existing = db.execute("SELECT id FROM kb_units WHERE document_id = ?", (title,)).fetchone()
                 if existing:
                     db.execute(
@@ -201,7 +334,7 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
                         (chunks, chars, now, existing["id"]),
                     )
                 else:
-                    gid = _infer_group_id(db, title, cat)
+                    gid = _infer_group_id(db, title, cat, domain_hint=None if doc_dom == "auto" else doc_dom)
                     sha = hashlib.sha256(title.encode("utf-8")).hexdigest()
                     tags = [cat]
                     if "2026" in title:
@@ -255,7 +388,7 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
         groups_rows = db.execute("SELECT * FROM kb_groups ORDER BY is_default DESC, id ASC").fetchall()
         units_rows = db.execute(
             """
-            SELECT u.*, g.group_name
+            SELECT u.*, g.group_name, g.domain_code
             FROM kb_units u
             LEFT JOIN kb_groups g ON u.group_id = g.id
             ORDER BY u.id DESC
@@ -266,6 +399,8 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
         counts_by_group: dict[int, dict[str, int]] = {}
         for r in units_rows:
             u = dict(r)
+            u["domain_code"] = _normalize_domain(u.get("domain_code"), allow_auto=False)
+            u["domain_label"] = _domain_label(u["domain_code"])
             try:
                 u["tags"] = json.loads(u.get("tags") or "[]")
             except Exception:
@@ -280,6 +415,8 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
         groups: list[dict[str, Any]] = []
         for r in groups_rows:
             g = dict(r)
+            g["domain_code"] = _normalize_domain(g.get("domain_code"), allow_auto=False)
+            g["domain_label"] = _domain_label(g["domain_code"])
             agg = counts_by_group.get(int(g["id"]), {"unit_count": 0, "chunk_count": 0, "char_count": 0})
             g.update(agg)
             groups.append(g)
@@ -292,6 +429,7 @@ def _sync_units_with_milvus(docs: list[dict[str, Any]], online: bool) -> tuple[l
 KB_QUICK_FAQS: list[dict[str, Any]] = [
     {
         "id": "faq_pab_q1",
+        "domain": "finance",
         "tag": "财报业绩",
         "question": "平安银行2026年第一季度营业收入、净利润和净息差表现如何？",
         "answer": """### 平安银行 2026 年第一季度核心经营业绩
@@ -312,6 +450,7 @@ KB_QUICK_FAQS: list[dict[str, Any]] = [
     },
     {
         "id": "faq_cmb_q1",
+        "domain": "finance",
         "tag": "资产质量",
         "question": "招商银行2026年第一季度报告中零售业务与资产质量有哪些核心亮点？",
         "answer": """### 招商银行 2026 年第一季度核心亮点摘要
@@ -338,6 +477,7 @@ KB_QUICK_FAQS: list[dict[str, Any]] = [
     },
     {
         "id": "faq_moutai_q1",
+        "domain": "finance",
         "tag": "财务现金流",
         "question": "贵州茅台2026年第一季度营业收入与经营现金流核心财务指标是多少？",
         "answer": """### 贵州茅台 2026 年第一季度核心财务指标
@@ -357,6 +497,7 @@ KB_QUICK_FAQS: list[dict[str, Any]] = [
     },
     {
         "id": "faq_private_fund",
+        "domain": "finance",
         "tag": "合规投教",
         "question": "私募基金合格投资者认定标准与监管备案底线是什么？",
         "answer": """### 私募基金合格投资者标准与监管底线
@@ -376,12 +517,53 @@ KB_QUICK_FAQS: list[dict[str, Any]] = [
             }
         ],
     },
+    {
+        "id": "faq_product_nl2sql",
+        "domain": "product",
+        "tag": "产品手册",
+        "question": "越界问数平台如何保障 NL2SQL 查询口径一致与数据安全？",
+        "answer": """### 越界问数 NL2SQL 口径治理与安全沙箱
+
+- **语义层口径锁定**：通过统一指标字典与 YAML 语义层，将不良率、净息差、AUM 等核心金融指标的计算公式与时间维表固化，避免大模型自由拼写歧义 SQL [资料1]。
+- **只读沙箱与 RBAC 行级隔离**：所有生成的 SQL 在执行前均通过 AST 静态安全校验（严禁 DDL/DML），并按当前用户权限组自动注入机构/条线过滤条件与敏感字段脱敏策略 [资料1]。
+- **多域知识库联动**：支持金融制度、研发调度、产品手册、员工手册 4 个独立物理分区检索与精排低分拒答，防止跨域串台 [资料1]。""",
+        "citations": [
+            {
+                "index": 1,
+                "title": "越界问数企业级数据中台产品使用手册 · 语义层与安全沙箱",
+                "category": "产品使用手册组",
+                "score": 0.93,
+                "excerpt": "平台内置只读 SQL 沙箱与 RBAC 权限组引擎，所有 NL2SQL 查询必须经过 AST 语法白名单校验并自动注入数据脱敏规则与行级权限条件。",
+            }
+        ],
+    },
+    {
+        "id": "faq_hr_leave_travel",
+        "domain": "hr",
+        "tag": "员工手册",
+        "question": "公司员工年假天数、请假审批与一线城市差旅住宿报销标准是什么？",
+        "answer": """### 员工年假与差旅住宿报销核心标准
+
+- **年假梯度**：累计工作满 1 年不满 10 年享 **5 天**法定年假，满 10 年不满 20 年享 **10 天**，满 20 年及以上享 **15 天**；司龄每满 1 年额外奖励 **1 天**公司福利年假（上限 5 天） [资料1]。
+- **差旅住宿上限**：一线城市（北上广深）普通员工住宿标准为 **600 元/晚**，二线省会及新一线城市为 **450 元/晚**，其他城市为 **350 元/晚**；出差伙食与市内交通定额补贴 **120 元/天** [资料1]。
+- **审批与报销时效**：3 天以内请假由直属主管审批，3 天以上须部门负责人复核；差旅费用须在返程后 **15 个工作日内**通过 OA 提交电子发票核销 [资料1]。""",
+        "citations": [
+            {
+                "index": 1,
+                "title": "企业员工手册与差旅报销行政制度 · 年假与差旅标准",
+                "category": "员工手册与行政制度组",
+                "score": 0.94,
+                "excerpt": "一线城市（北京、上海、广州、深圳）住宿费报销上限 600 元/晚，二线城市 450 元/晚，其余城市 350 元/晚；伙食与市内交通补贴 120 元/天，返程 15 个工作日内提交核销。",
+            }
+        ],
+    },
 ]
 
 
 SAMPLE_MD_TEMPLATES: list[dict[str, str]] = [
     {
         "id": "credit_risk_handbook",
+        "domain_code": "finance",
         "filename": "商业银行信贷风控与不良资产五级分类手册.md",
         "title": "商业银行信贷风控与不良资产五级分类手册",
         "category": "信贷风控制度组",
@@ -409,6 +591,7 @@ SAMPLE_MD_TEMPLATES: list[dict[str, str]] = [
     },
     {
         "id": "wealth_risk_disclosure",
+        "domain_code": "finance",
         "filename": "银行理财产品风险等级与适当性销售规范.md",
         "title": "银行理财产品风险等级与适当性销售规范",
         "category": "私募与资管合规组",
@@ -427,6 +610,98 @@ SAMPLE_MD_TEMPLATES: list[dict[str, str]] = [
 - 首次购买理财产品的个人投资者须完成风险承受能力评估（有效期一般为 1 年），高风险或代销私募类产品须落实专区“双录”（录音录像）与冷静期回访机制。
 """,
     },
+    {
+        "id": "jcs_schedule_guide",
+        "domain_code": "schedule",
+        "filename": "JCS-Schedule分布式任务调度组件开发与运维手册.md",
+        "title": "JCS-Schedule分布式任务调度组件开发与运维手册",
+        "category": "研发调度组件组",
+        "summary": "详解 JCS-Schedule 调度中心架构、分片广播、故障转移、执行器心跳检测、重试与死信队列规范。",
+        "content": """# JCS-Schedule 分布式任务调度组件开发与运维手册
+
+## 一、核心架构与调度中心高可用
+JCS-Schedule 采用 **调度中心（Scheduler Master）与执行器（Executor Worker）解耦** 的分布式架构：
+- **调度中心集群**：基于 MySQL 行级悲观锁（`SELECT ... FOR UPDATE`）结合时间轮（HashedWheelTimer）实现秒级触发，支持多节点水平扩容且无单点故障。
+- **执行器心跳检测**：执行器每 **30 秒** 向调度中心上报一次健康心跳；连续 **3 次（90 秒）** 未收到心跳时，调度中心将该执行器自动标记为 `OFFLINE` 并从路由池摘除。
+
+## 二、路由策略与分片广播机制
+1. **分片广播（SHARDING_BROADCAST）**：适用于日终批量清算、亿级账务核对等高吞吐场景。调度中心同时向全部在线执行器下发 `shardIndex`（当前分片索引，从 0 开始）与 `shardTotal`（总在线执行器数），业务代码通过 `id % shardTotal == shardIndex` 实现无冲突并行分片处理。
+2. **故障转移（FAILOVER）**：调度前先向候选执行器发送心跳探针，若节点异常或连接超时（默认 3 秒），自动切换至下一个健康节点执行，保障核心跑批不中断。
+3. **忙碌转移（BUSYOVER）**：优先跳过当前正在运行同任务的繁忙执行器，调度至空闲节点。
+
+## 三、失败重试策略、阻塞处理与死信告警
+- **阻塞策略（Block Strategy）**：默认采用 `SERIAL_EXECUTION`（单机串行排队）；对于高频采集任务可选 `DISCARD_LATER`（丢弃后续调度）或 `COVER_EARLY`（终止旧任务并启动新任务）。
+- **失败重试策略**：支持在任务元信息中配置 `failRetryCount`（默认 3 次，指数退避间隔 10s / 30s / 90s），且所有业务 Handler 必须保证**幂等性**（通过业务主键 + 调度批次号 `logId` 去重）。
+- **死信队列与 P1 告警**：当任务耗尽全部重试次数或执行超时（默认 300 秒）仍失败时，自动写入调度死信表 `jcs_dead_letter_jobs`，并在 **60 秒内** 触发企微/钉钉值班群告警与自动工单。
+
+## 四、DAG 任务编排与上线检查清单
+- 支持通过 `parentJobIds` 配置有向无环图（DAG）上下游依赖，上游任务全部返回 `SUCCESS` 后自动触发下游汇总作业。
+- 生产上线前必须确认：Cron 表达式精确到秒、已配置合理超时时间、幂等键已落库、并绑定值班告警责任人。
+""",
+    },
+    {
+        "id": "yuejie_product_manual",
+        "domain_code": "product",
+        "filename": "越界问数企业级数据中台产品使用手册.md",
+        "title": "越界问数企业级数据中台产品使用手册",
+        "category": "产品使用手册组",
+        "summary": "涵盖越界问数工作台、NL2SQL 语义层配置、数据沙箱安全边界、多域知识库路由与 OpenAPI 对接。",
+        "content": """# 越界问数企业级数据中台产品使用手册
+
+## 一、产品定位与核心工作台模块
+**越界问数（HanYue Insight）** 是面向金融与企业级数据中台的 AI 智能分析平台，包含四大核心模块：
+1. **智能问数工作台（ChatBI）**：支持自然语言提问自动转化为受控 SQL，实时生成 2D/3D 联动可视化图表与归因解读。
+2. **数据资产与语义层字典**：集中维护核心库表结构、血缘链路与标准化业务指标口径（如不良贷款率、净息差、零售 AUM），支持 YAML 热部署即时生效。
+3. **多域 RAG 知识库与知识图谱**：按业务域（金融制度、研发调度、产品手册、员工手册）进行 Milvus 物理分区隔离，支持显式选域、自动意图路由、低置信度澄清与低分拒答。
+4. **治理指挥舱（Governance）**：提供账号与权限组 RBAC 管控、SQL 审计日志、知识缺口闭环追踪与脱敏策略配置。
+
+## 二、NL2SQL 安全沙箱与 RBAC 权限控制
+- **只读沙箱白名单**：所有由大模型生成的 SQL 必须通过 AST 语法解析器校验，仅放行 `SELECT` / `WITH` 只读查询，严禁任何 `DROP` / `DELETE` / `UPDATE` / `ALTER` 语句执行。
+- **权限组隔离**：系统预置 `super_admin`（超级管理员）、`credit_risk`（信贷风控组）、`wealth_trade`（财富交易组）与 `trial_readonly`（只读体验组），支持按知识组 `visibility=restricted` 实现服务端强制 RBAC 过滤，前端传参不可绕过。
+- **敏感字段脱敏**：身份证号、手机号、银行卡号等字段在查询返回层自动执行掩码脱敏，确保分析结果合规导出。
+
+## 三、多域知识库使用与 OpenAPI 集成
+- **知识域切换胶囊**：用户可在知识库顶部选择「全部自动路由」或显式锁定某一业务域；当问题跨越多个域且路由置信度低于 0.72 时，系统会自动返回澄清选项供一键点击。
+- **精排断崖截断与拒答**：当 Cross-Encoder 精排最高分低于 **0.35** 时，系统主动触发拒答保护并推荐可能匹配的业务域，杜绝跨域幻觉。
+- **OpenAPI 接入**：外部系统可通过 `POST /api/kb/query`（SSE 流式或同步）与 `GET /api/kb/graph?domain=...` 集成知识问答与图谱能力。
+""",
+    },
+    {
+        "id": "employee_hr_handbook",
+        "domain_code": "hr",
+        "filename": "企业员工手册与差旅报销行政制度.md",
+        "title": "企业员工手册与差旅报销行政制度",
+        "category": "员工手册与行政制度组",
+        "summary": "详细说明公司考勤打卡、年假/病假/调休流程、各城市差旅住宿与餐补报销标准及绩效考核制度。",
+        "content": """# 企业员工手册与差旅报销行政制度
+
+## 一、工作时间与考勤打卡规范
+- **弹性工作制**：标准工作时间为周一至周五 **09:00–18:00**（午休 12:00–13:30）；支持 30 分钟弹性打卡（09:30 前到岗且满 8 小时有效工时不计迟到）。
+- **补卡与异常申诉**：每月允许因忘打卡发起最多 **3 次** OA 补卡申请，须在当月最后一个工作日 18:00 前完成直属主管审批。
+- **加班与调休**：工作日延长工作满 2 小时可享 40 元晚餐餐补与 21:00 后因公打车实报实销；周末及法定节假日经审批的加班可按 **1:1** 折算调休假，调休有效期为 **6 个月**。
+
+## 二、年假、病假与各类假期管理
+1. **法定年假 + 司龄福利年假**：
+   - 累计社会工作年限满 1 年不满 10 年：法定年假 **5 天**；
+   - 满 10 年不满 20 年：法定年假 **10 天**；
+   - 满 20 年及以上：法定年假 **15 天**；
+   - 在本公司司龄每满 1 周年额外增加 **1 天** 福利年假（福利年假上限 5 天）。
+2. **带薪病假**：员工每年享有 **5 天** 全薪病假（凭二级及以上医院诊断证明或病历申请）；超出部分按国家和地方医疗期规定发放病假工资。
+3. **请假审批权限**：3 天（含）以内由直属主管审批；超过 3 天须逐级提交部门负责人复核备案。
+
+## 三、差旅住宿与费用报销标准
+- **住宿费上限（含税）**：
+  - **一线城市**（北京、上海、广州、深圳）：普通员工 **600 元/晚**，经理级 **800 元/晚**；
+  - **二线及新一线城市**（杭州、南京、成都、武汉、苏州、重庆等）：普通员工 **450 元/晚**，经理级 **600 元/晚**；
+  - **其他城市**：普通员工 **350 元/晚**，经理级 **480 元/晚**。
+- **交通与定额补贴**：高铁默认二等座、飞机默认经济舱（提前 3 天通过商旅平台预订）；出差期间每日发放伙食与市内交通定额补贴 **120 元/天**（不再重复报销市内打车小票，机场/火车站往返除外）。
+- **报销核销时效**：须在出差返程后 **15 个工作日内** 在 OA 报销系统上传数电发票与行程单，财务部门于审批通过后的 **5 个工作日内** 完成打款。
+
+## 四、试用期与绩效考核制度
+- **试用期**：标准试用期为 **3 个月**（最长不超过 6 个月），试用期第 1 个月设定 OKR 里程碑，满 2.5 个月发起转正答辩评审。
+- **半年度绩效考核**：采用 S / A / B+ / B / C 五档评估，连续两次获得 A 及以上可进入年度职级晋升绿色通道。
+""",
+    },
 ]
 
 
@@ -435,17 +710,21 @@ class KbQueryBody(BaseModel):
     session_id: str | None = None
     is_stream: bool = True
     enable_web_search: bool = False
+    domain: str = Field(default="auto", max_length=32)
 
 
 class KbMarkdownImportBody(BaseModel):
     filename: str = Field(min_length=1, max_length=160)
     content: str = Field(min_length=10, max_length=500_000)
     group_id: int | None = None
+    domain_code: str | None = Field(default=None, max_length=32)
+    module_name: str = Field(default="", max_length=100)
 
 
 class KbGroupBody(BaseModel):
     group_name: str = Field(min_length=1, max_length=100)
     group_desc: str = Field(default="", max_length=500)
+    domain_code: str = Field(default="finance", max_length=32)
     owner_group: str = Field(default="trial_readonly", max_length=64)
     visibility: str = Field(default="public", max_length=32)
     is_default: bool = False
@@ -493,49 +772,94 @@ async def kb_overview(request: Request):
     online = isinstance(health, dict) and health.get("status") == "ok"
     doc_items = docs.get("items", []) if isinstance(docs, dict) else []
     groups, units = _sync_units_with_milvus(doc_items, online)
+    allowed_gids, allowed_doms, _allow_legacy, _eff = _resolve_user_kb_rbac(account, groups)
+    allowed_gid_set = None if allowed_gids is None else set(allowed_gids)
+    allowed_dom_set = None if allowed_doms is None else set(allowed_doms)
+
+    for g in groups:
+        g["accessible"] = True if allowed_gid_set is None else (int(g["id"]) in allowed_gid_set)
+
+    # Filter visible units/docs for non-admins so restricted groups never leak
+    visible_units = [u for u in units if allowed_gid_set is None or int(u["group_id"]) in allowed_gid_set]
+    visible_titles = {u["document_id"] for u in visible_units}
+    visible_docs = [d for d in doc_items if allowed_gid_set is None or str(d.get("title") or "") in visible_titles]
+
+    domain_items = []
+    for dmeta in KB_DOMAINS:
+        code = dmeta["code"]
+        d_groups = [g for g in groups if g.get("domain_code") == code]
+        d_units = [u for u in visible_units if u.get("domain_code") == code]
+        domain_items.append({
+            **dmeta,
+            "accessible": True if allowed_dom_set is None else (code in allowed_dom_set),
+            "group_count": len(d_groups),
+            "doc_count": len(d_units),
+            "chunk_count": sum(int(u.get("chunk_count") or 0) for u in d_units),
+        })
+
+    visible_faqs = [
+        {"id": f["id"], "domain": f.get("domain", "finance"), "tag": f["tag"], "question": f["question"]}
+        for f in KB_QUICK_FAQS
+        if allowed_dom_set is None or f.get("domain", "finance") in allowed_dom_set
+    ]
 
     return {
         "online": online,
         "can_call_llm": is_admin,
         "can_manage": is_admin,
         "engine": {
-            "name": "金融智库 · 金融文档 RAG 引擎",
+            "name": "多域智库 · 企业级 RAG 引擎",
             "upstream": "finance-knowledge-app (LangGraph)",
-            "vector_db": "Milvus",
+            "vector_db": "Milvus (4 业务域物理分区)",
             "object_store": "MinIO",
             "doc_store": "MongoDB",
             "meta_db": "MySQL (finance_gov)" if is_gov_mysql_enabled() else "SQLite",
-            "pipeline": "BGE 向量 + HyDE 双路召回（按需开启 MCP 联网）+ RRF 融合 + Cross-Encoder 重排",
+            "pipeline": "意图域路由 + 分区/RBAC 隔离 + BGE/HyDE 双路召回 + RRF + 断崖重排拒答",
         },
+        "domains": domain_items,
         "stats": {
-            "documents": len(doc_items) if online else len(units),
-            "chunks": int(stats.get("chunks", 0)) if isinstance(stats, dict) else 0,
+            "documents": len(visible_docs) if online else len(visible_units),
+            "chunks": sum(int(u.get("chunk_count") or 0) for u in visible_units) if allowed_gid_set is not None else (int(stats.get("chunks", 0)) if isinstance(stats, dict) else 0),
             "sessions": int(stats.get("sessions", 0)) if isinstance(stats, dict) else 0,
             "groups": len(groups),
-            "units": len(units),
+            "units": len(visible_units),
         },
         "groups": groups,
-        "units": units,
-        "documents": doc_items,
+        "units": visible_units,
+        "documents": visible_docs,
         "tasks": tasks.get("items", []) if isinstance(tasks, dict) else [],
-        "faqs": [{"id": f["id"], "tag": f["tag"], "question": f["question"]} for f in KB_QUICK_FAQS],
+        "faqs": visible_faqs,
         "samples": SAMPLE_MD_TEMPLATES,
     }
 
 
 @router.get("/graph")
-async def kb_graph(request: Request):
-    """Build real-time Financial Knowledge Graph from Milvus entities/chunks + MySQL kb_groups/kb_units (0-Token)."""
+async def kb_graph(request: Request, domain: str = "auto"):
+    """Build real-time Multi-Domain Knowledge Graph from Milvus entities/chunks + MySQL kb_groups/kb_units (0-Token)."""
     init_knowledge_store()
+    account = _optional_account(request)
+    active_dom = _normalize_domain(domain, allow_auto=True)
+    dom_qs = f"?domain={active_dom}" if active_dom != "auto" else ""
+
     async with httpx.AsyncClient(timeout=12.0) as client:
         gdata, docs_resp = await asyncio.gather(
-            _safe_get_json(client, "/api/graph-data", {"documents": [], "total_chunks_scanned": 0, "total_entities": 0}),
+            _safe_get_json(client, f"/api/graph-data{dom_qs}", {"documents": [], "total_chunks_scanned": 0, "total_entities": 0}),
             _safe_get_json(client, "/api/documents", {"items": []}),
         )
 
     doc_items = docs_resp.get("items", []) if isinstance(docs_resp, dict) else []
     online = bool(gdata.get("documents")) or bool(doc_items)
-    groups, units = _sync_units_with_milvus(doc_items, bool(doc_items))
+    all_groups, all_units = _sync_units_with_milvus(doc_items, bool(doc_items))
+    allowed_gids, allowed_doms, _allow_legacy, _eff = _resolve_user_kb_rbac(account, all_groups)
+    allowed_gid_set = None if allowed_gids is None else set(allowed_gids)
+
+    groups = [
+        g for g in all_groups
+        if (allowed_gid_set is None or int(g["id"]) in allowed_gid_set)
+        and (active_dom == "auto" or g.get("domain_code") == active_dom)
+    ]
+    visible_gid_set = {int(g["id"]) for g in groups}
+    units = [u for u in all_units if int(u["group_id"]) in visible_gid_set]
 
     unit_by_doc = {u["document_id"]: u for u in units}
     group_by_id = {int(g["id"]): g for g in groups}
@@ -573,11 +897,18 @@ async def kb_graph(request: Request):
     entity_agg: dict[str, dict[str, Any]] = {}
     doc_concepts_map: dict[str, set[str]] = {}
 
-    graph_docs = gdata.get("documents") or []
-    for d in graph_docs:
+    raw_graph_docs = gdata.get("documents") or []
+    graph_docs = []
+    for d in raw_graph_docs:
         ft = str(d.get("file_title") or "").strip()
         if not ft:
             continue
+        if allowed_gid_set is not None and ft not in unit_by_doc:
+            continue
+        graph_docs.append(d)
+
+    for d in graph_docs:
+        ft = str(d.get("file_title") or "").strip()
         ent_name = str(d.get("entity_name") or ft).strip()
         chunks = int(d.get("chunk_count") or 0)
         sections = list(d.get("sections") or [])
@@ -697,6 +1028,7 @@ async def kb_graph(request: Request):
 
     return {
         "online": online,
+        "active_domain": active_dom,
         "categories": [
             {"name": "知识组 (Group)"},
             {"name": "知识单元 (Document)"},
@@ -721,30 +1053,61 @@ async def kb_graph(request: Request):
 
 @router.post("/query")
 async def kb_query(body: KbQueryBody, request: Request):
-    """Query 金融智库.
-    - Guests / non-admin viewers can hit instant 0-Token FAQ cache, NEVER live LLM!
-    - Admins (`yuehan`) can invoke full live LangGraph + Milvus + LLM SSE RAG.
+    """Query 多域智库（服务端强制注入 RBAC allowed_group_ids / allowed_domains）.
+    - Guests / non-admin viewers: enforce RBAC domain gate + instant 0-Token FAQ cache, NEVER live LLM.
+    - Admins: invoke full live LangGraph + Milvus partition + RBAC + LLM SSE RAG.
     """
+    init_knowledge_store()
     account = _optional_account(request)
     is_admin = bool(account and account.get("role") == "admin")
     q = body.query.strip()
+    req_domain = _normalize_domain(body.domain, allow_auto=True)
+
+    with closing(gov_db()) as db:
+        groups = [dict(r) for r in db.execute("SELECT * FROM kb_groups").fetchall()]
+    allowed_gids, allowed_doms, allow_legacy_finance, _eff = _resolve_user_kb_rbac(account, groups)
+
+    # RBAC domain pre-gate (server-enforced; frontend params cannot bypass)
+    if allowed_doms is not None and req_domain != "auto" and req_domain not in allowed_doms:
+        switch_opts = [
+            {"code": d["code"], "name": d["name"], "short_name": d["short_name"]}
+            for d in KB_DOMAINS
+            if d["code"] in allowed_doms
+        ]
+        raise HTTPException(
+            403,
+            detail={
+                "type": "rbac_denied",
+                "domain": req_domain,
+                "domain_label": _domain_label(req_domain),
+                "switch_options": switch_opts,
+                "message": f"当前账号权限组无权访问「{_domain_label(req_domain)}」受限知识域，请切换有权限的知识域或联系管理员申请授权。",
+            },
+        )
 
     faq_hit = _match_quick_faq(q)
     if not is_admin:
         if faq_hit:
-            return {
-                "cached": True,
-                "session_id": body.session_id or "faq-preview",
-                "answer": faq_hit["answer"],
-                "citations": faq_hit["citations"],
-                "elapsed_ms": 16,
-                "message": "命中金融智库 FAQ 极速缓存（0 Token 消耗）",
-            }
+            faq_dom = faq_hit.get("domain", "finance")
+            if allowed_doms is None or faq_dom in allowed_doms:
+                if req_domain == "auto" or req_domain == faq_dom:
+                    return {
+                        "cached": True,
+                        "session_id": body.session_id or "faq-preview",
+                        "answer": faq_hit["answer"],
+                        "citations": faq_hit["citations"],
+                        "domain": faq_dom,
+                        "domain_label": _domain_label(faq_dom),
+                        "route_mode": "explicit" if req_domain != "auto" else "auto",
+                        "domain_confidence": 1.0,
+                        "elapsed_ms": 16,
+                        "message": f"命中「{_domain_label(faq_dom)}」FAQ 极速缓存（0 Token 消耗）",
+                    }
         raise HTTPException(
             403,
             detail={
                 "type": "llm_restricted",
-                "message": "为管控金融大模型 Token 算力与数据安全，游客及普通试用账号仅支持浏览知识库与点击预置 FAQ 极速查看结果，不支持自由调用大模型。请点击上方「热门 FAQ 秒看」卡片体验，或切换管理员账号 yuehan 解锁实时 RAG 大模型推理。",
+                "message": "为管控大模型 Token 算力与数据安全，游客及普通试用账号仅支持浏览已授权知识域与点击预置 FAQ 极速查看结果，不支持自由调用大模型。请点击上方「热门 FAQ 秒看」卡片体验，或切换管理员账号解锁实时多域 RAG 推理。",
             },
         )
 
@@ -753,6 +1116,10 @@ async def kb_query(body: KbQueryBody, request: Request):
         "session_id": body.session_id,
         "is_stream": body.is_stream,
         "enable_web_search": bool(body.enable_web_search),
+        "domain": req_domain,
+        "allowed_group_ids": allowed_gids,
+        "allowed_domains": allowed_doms,
+        "allow_legacy_finance_chunks": allow_legacy_finance,
     }
     try:
         async with httpx.AsyncClient(timeout=60.0 if not body.is_stream else 15.0) as client:
@@ -908,6 +1275,8 @@ async def kb_import_stream(task_id: str, request: Request):
 async def kb_import_upload(
     file: UploadFile = File(...),
     group_id: int | None = Form(default=None),
+    domain_code: str | None = Form(default=None),
+    module_name: str = Form(default=""),
     account=Depends(admin_account),
 ):
     """Admin-only: upload .md/.pdf/.docx/.txt/.zip into 金融智库 LangGraph -> MinIO + Milvus."""
@@ -924,13 +1293,19 @@ async def kb_import_upload(
         raise HTTPException(413, "单文件不能超过 50MB")
 
     stem = os.path.splitext(safe_name)[0]
-    if group_id:
-        _PENDING_DOC_GROUP[stem] = int(group_id)
+    resolved_gid, resolved_dom = _resolve_upload_target(group_id, domain_code, stem)
+    _PENDING_DOC_GROUP[stem] = resolved_gid
 
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             files = {"file": (safe_name, content, file.content_type or "application/octet-stream")}
-            r = await client.post(f"{KB_BASE_URL}/upload", files=files)
+            form_data = {
+                "domain": resolved_dom,
+                "module_name": (module_name or "").strip(),
+                "kb_group_id": str(resolved_gid),
+                "is_latest": "true",
+            }
+            r = await client.post(f"{KB_BASE_URL}/upload", files=files, data=form_data)
             if r.status_code >= 400:
                 raise HTTPException(r.status_code, f"金融智库入库引擎拒绝：{r.text[:260]}")
             data = r.json()
@@ -940,19 +1315,20 @@ async def kb_import_upload(
         logger.error("KB upload failed: %s", exc)
         raise HTTPException(503, f"连接金融智库入库引擎失败：{type(exc).__name__}") from exc
 
-    _pre_register_unit(stem, safe_name, ext, content, group_id, _actor_name(account))
+    _pre_register_unit(stem, safe_name, ext, content, resolved_gid, _actor_name(account))
     record_audit(
         _actor_name(account),
         "kb_upload",
         safe_name,
-        f"task_id={data.get('task_id', '')}, group_id={group_id or 'auto'}, size={len(content)}B -> MinIO + Milvus",
+        f"task_id={data.get('task_id', '')}, domain={resolved_dom}, group_id={resolved_gid}, size={len(content)}B -> MinIO + Milvus",
     )
     return {
         "task_id": data.get("task_id"),
         "filename": safe_name,
         "size": len(content),
-        "group_id": group_id,
-        "message": data.get("message") or "文件已提交至金融智库 LangGraph 向量化流水线",
+        "group_id": resolved_gid,
+        "domain_code": resolved_dom,
+        "message": data.get("message") or f"文件已提交至「{_domain_label(resolved_dom)}」分区向量化流水线",
     }
 
 
@@ -1018,6 +1394,8 @@ async def kb_import_folder(
     files: list[UploadFile] = File(...),
     rel_paths: list[str] = Form(default=[]),
     group_id: int | None = Form(default=None),
+    domain_code: str | None = Form(default=None),
+    module_name: str = Form(default=""),
     account=Depends(admin_account),
 ):
     """Admin-only: upload an entire folder (or multi-file selection).
@@ -1135,12 +1513,18 @@ async def kb_import_folder(
     async def submit_one(client: httpx.AsyncClient, item: dict[str, Any]) -> dict[str, Any]:
         async with sem:
             stem = item["stem"]
-            if group_id:
-                _PENDING_DOC_GROUP[stem] = int(group_id)
+            resolved_gid, resolved_dom = _resolve_upload_target(group_id, domain_code, stem)
+            _PENDING_DOC_GROUP[stem] = resolved_gid
             try:
                 r = await client.post(
                     f"{KB_BASE_URL}/upload",
                     files={"file": (item["upload_name"], item["upload_bytes"], item["upload_mime"])},
+                    data={
+                        "domain": resolved_dom,
+                        "module_name": (module_name or item.get("parent_dir") or "").strip()[:100],
+                        "kb_group_id": str(resolved_gid),
+                        "is_latest": "true",
+                    },
                 )
                 if r.status_code >= 400:
                     return {
@@ -1155,7 +1539,7 @@ async def kb_import_folder(
                         "error": f"入库引擎拒绝：{r.text[:200]}",
                     }
                 data = r.json()
-                _pre_register_unit(stem, item["filename"], item["ext"], item["content"], group_id, actor)
+                _pre_register_unit(stem, item["filename"], item["ext"], item["content"], resolved_gid, actor)
                 return {
                     "ok": True,
                     "task_id": str(data.get("task_id") or ""),
@@ -1226,13 +1610,19 @@ async def kb_import_markdown(
     raw_bytes = body.content.encode("utf-8")
 
     stem = os.path.splitext(raw_name)[0]
-    if body.group_id:
-        _PENDING_DOC_GROUP[stem] = int(body.group_id)
+    resolved_gid, resolved_dom = _resolve_upload_target(body.group_id, body.domain_code, stem)
+    _PENDING_DOC_GROUP[stem] = resolved_gid
 
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             files = {"file": (raw_name, raw_bytes, "text/markdown; charset=utf-8")}
-            r = await client.post(f"{KB_BASE_URL}/upload", files=files)
+            form_data = {
+                "domain": resolved_dom,
+                "module_name": (body.module_name or "").strip(),
+                "kb_group_id": str(resolved_gid),
+                "is_latest": "true",
+            }
+            r = await client.post(f"{KB_BASE_URL}/upload", files=files, data=form_data)
             if r.status_code >= 400:
                 raise HTTPException(r.status_code, f"金融智库入库引擎返回错误：{r.text[:260]}")
             data = r.json()
@@ -1242,19 +1632,20 @@ async def kb_import_markdown(
         logger.error("KB markdown import failed: %s", exc)
         raise HTTPException(503, f"连接金融智库入库引擎失败：{type(exc).__name__}") from exc
 
-    _pre_register_unit(stem, raw_name, ".md", raw_bytes, body.group_id, _actor_name(account))
+    _pre_register_unit(stem, raw_name, ".md", raw_bytes, resolved_gid, _actor_name(account))
     record_audit(
         _actor_name(account),
         "kb_markdown_import",
         raw_name,
-        f"task_id={data.get('task_id', '')}, group_id={body.group_id or 'auto'}, chars={len(body.content)} -> MinIO + Milvus",
+        f"task_id={data.get('task_id', '')}, domain={resolved_dom}, group_id={resolved_gid}, chars={len(body.content)} -> MinIO + Milvus",
     )
     return {
         "task_id": data.get("task_id"),
         "filename": raw_name,
         "size": len(raw_bytes),
-        "group_id": body.group_id,
-        "message": data.get("message") or "Markdown 知识库已提交至 LangGraph 向量化流水线",
+        "group_id": resolved_gid,
+        "domain_code": resolved_dom,
+        "message": data.get("message") or f"Markdown 知识库已提交至「{_domain_label(resolved_dom)}」分区向量化流水线",
     }
 
 
@@ -1308,14 +1699,15 @@ def kb_create_group(body: KbGroupBody, account=Depends(admin_account)):
     with closing(gov_db()) as db:
         if body.is_default:
             db.execute("UPDATE kb_groups SET is_default = 0")
+        dcode = _normalize_domain(body.domain_code, allow_auto=False)
         try:
             cur = db.execute(
                 """
                 INSERT INTO kb_groups
-                (group_name, group_desc, is_default, owner_group, visibility, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (group_name, group_desc, domain_code, is_default, owner_group, visibility, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (name, body.group_desc.strip(), 1 if body.is_default else 0, body.owner_group, body.visibility, actor, now, now),
+                (name, body.group_desc.strip(), dcode, 1 if body.is_default else 0, body.owner_group, body.visibility, actor, now, now),
             )
             db.commit()
             gid = cur.lastrowid
@@ -1338,14 +1730,15 @@ def kb_update_group(group_id: int, body: KbGroupBody, account=Depends(admin_acco
         if body.is_default:
             db.execute("UPDATE kb_groups SET is_default = 0")
         is_def = 1 if (body.is_default or int(row["is_default"]) == 1) else 0
+        dcode = _normalize_domain(body.domain_code, allow_auto=False)
         try:
             db.execute(
                 """
                 UPDATE kb_groups
-                SET group_name = ?, group_desc = ?, is_default = ?, owner_group = ?, visibility = ?, updated_at = ?
+                SET group_name = ?, group_desc = ?, domain_code = ?, is_default = ?, owner_group = ?, visibility = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (name, body.group_desc.strip(), is_def, body.owner_group, body.visibility, now, group_id),
+                (name, body.group_desc.strip(), dcode, is_def, body.owner_group, body.visibility, now, group_id),
             )
             db.commit()
         except Exception as exc:

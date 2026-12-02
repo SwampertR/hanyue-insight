@@ -11,6 +11,8 @@ import type {
   GovGroup,
   GovProfile,
   KbCitation,
+  KbDomainCode,
+  KbDomainOption,
   KbGraphData,
   KbFolderImportResult,
   KbImportTask,
@@ -53,7 +55,7 @@ function detailOf(body: unknown): { message?: string; kind?: ErrorKind } {
   if (detail && typeof detail === 'object') {
     const obj = detail as { message?: unknown; type?: unknown };
     const kind =
-      obj.type === 'clarification' || obj.type === 'trial_restricted'
+      obj.type === 'clarification' || obj.type === 'trial_restricted' || obj.type === 'llm_restricted'
         ? (obj.type as ErrorKind)
         : undefined;
     return {
@@ -247,46 +249,71 @@ export const api = {
   adminExportReport: () => request<{ filename: string; markdown: string }>('/api/admin/report/export'),
 
   kbOverview: () => request<KbOverview>('/api/kb/overview'),
-  kbGraph: () => request<KbGraphData>('/api/kb/graph', { timeout: 25000 }),
+  kbGraph: (domain?: KbDomainCode) =>
+    request<KbGraphData>(
+      domain && domain !== 'auto' ? `/api/kb/graph?domain=${encodeURIComponent(domain)}` : '/api/kb/graph',
+      { timeout: 25000 },
+    ),
   kbImportStatus: (taskId: string) => request<KbImportTask>(`/api/kb/import/status/${encodeURIComponent(taskId)}`),
-  kbImportUpload: (file: File, groupId?: number | null) => {
+  kbImportUpload: (file: File, groupId?: number | null, domainCode?: string | null, moduleName?: string) => {
     const fd = new FormData();
     fd.append('file', file);
     if (groupId) fd.append('group_id', String(groupId));
-    return request<{ task_id: string; filename: string; size: number; message: string }>('/api/kb/import/upload', {
+    if (domainCode && domainCode !== 'auto') fd.append('domain_code', domainCode);
+    if (moduleName?.trim()) fd.append('module_name', moduleName.trim());
+    return request<{ task_id: string; filename: string; size: number; domain_code?: string; message: string }>('/api/kb/import/upload', {
       method: 'POST',
       body: fd,
       timeout: 90000,
     });
   },
-  kbImportFolder: (entries: { file: File; relPath: string }[], groupId?: number | null) => {
+  kbImportFolder: (
+    entries: { file: File; relPath: string }[],
+    groupId?: number | null,
+    domainCode?: string | null,
+    moduleName?: string,
+  ) => {
     const fd = new FormData();
     for (const item of entries) {
       fd.append('files', item.file, item.file.name);
       fd.append('rel_paths', item.relPath || item.file.name);
     }
     if (groupId) fd.append('group_id', String(groupId));
+    if (domainCode && domainCode !== 'auto') fd.append('domain_code', domainCode);
+    if (moduleName?.trim()) fd.append('module_name', moduleName.trim());
     return request<KbFolderImportResult>('/api/kb/import/folder', {
       method: 'POST',
       body: fd,
       timeout: 120000,
     });
   },
-  kbImportMarkdown: (filename: string, content: string, groupId?: number | null) =>
-    request<{ task_id: string; filename: string; size: number; message: string }>(
+  kbImportMarkdown: (
+    filename: string,
+    content: string,
+    groupId?: number | null,
+    domainCode?: string | null,
+    moduleName?: string,
+  ) =>
+    request<{ task_id: string; filename: string; size: number; domain_code?: string; message: string }>(
       '/api/kb/import/markdown',
-      json({ filename, content, group_id: groupId ?? null }),
+      json({
+        filename,
+        content,
+        group_id: groupId ?? null,
+        domain_code: domainCode && domainCode !== 'auto' ? domainCode : null,
+        module_name: moduleName?.trim() || '',
+      }),
     ),
   kbDeleteDocument: (title: string) =>
     request<{ ok: boolean; title: string; chunks_deleted: number; message: string }>(
       `/api/kb/documents?title=${encodeURIComponent(title)}`,
       { method: 'DELETE' },
     ),
-  kbCreateGroup: (body: { group_name: string; group_desc: string; owner_group: string; visibility: string; is_default?: boolean }) =>
+  kbCreateGroup: (body: { group_name: string; group_desc: string; domain_code?: string; owner_group: string; visibility: string; is_default?: boolean }) =>
     request<{ ok: boolean; id: number; message: string }>('/api/kb/groups', json(body)),
   kbUpdateGroup: (
     groupId: number,
-    body: { group_name: string; group_desc: string; owner_group: string; visibility: string; is_default?: boolean },
+    body: { group_name: string; group_desc: string; domain_code?: string; owner_group: string; visibility: string; is_default?: boolean },
   ) => request<{ ok: boolean; message: string }>(`/api/kb/groups/${groupId}`, json(body, 'PUT')),
   kbDeleteGroup: (groupId: number) =>
     request<{ ok: boolean; moved_units: number; message: string }>(`/api/kb/groups/${groupId}`, { method: 'DELETE' }),
@@ -334,6 +361,7 @@ export async function askStream(
     });
   } catch (error) {
     const name = (error as Error).name;
+    if (name === 'AbortError') throw error;
     throw new ApiError(name === 'TimeoutError' ? '查询超时，请重试。' : '网络连接失败，请检查网络。');
   }
   if (!response.ok) {
@@ -348,45 +376,78 @@ export async function askStream(
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += value;
+      buffer += value.replace(/\r\n/g, '\n');
       let boundary: number;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         const lines = frame.split('\n');
-        const type = lines.find((line) => line.startsWith('event: '))?.slice(7);
-        const payload = lines.find((line) => line.startsWith('data: '))?.slice(6);
+        const type = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+        const dataLines = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart());
+        const payload = dataLines.join('\n').trim();
         if (!payload) continue;
-        const data = JSON.parse(payload);
-        if (type === 'progress') onProgress(data.stage, data.message);
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(payload) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (type === 'progress') onProgress(String(data.stage ?? ''), String(data.message ?? ''));
         if (type === 'failure') {
           const kind: ErrorKind =
-            data.kind === 'clarification' || data.kind === 'trial_restricted' ? data.kind : 'error';
-          throw new ApiError(data.message || '查询失败。', data.retry ? 503 : kind === 'trial_restricted' ? 403 : 422, kind);
+            data.kind === 'clarification' || data.kind === 'trial_restricted' || data.kind === 'llm_restricted'
+              ? (data.kind as ErrorKind)
+              : 'error';
+          throw new ApiError(
+            String(data.message || '查询失败。'),
+            data.retry ? 503 : kind === 'trial_restricted' || kind === 'llm_restricted' ? 403 : 422,
+            kind,
+          );
         }
-        if (type === 'final') return data as LiveResult;
+        if (type === 'final') return data as unknown as LiveResult;
       }
     }
     throw new ApiError('查询连接已中断，请重试。', 503);
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    if ((error as Error).name === 'AbortError') throw error;
     throw new ApiError((error as Error).name === 'TimeoutError' ? '查询超时，请重试。' : '查询连接已中断，请重试。', 503);
   } finally {
     reader.cancel().catch(() => {});
   }
 }
 
+export interface KbQueryStreamResult {
+  session_id: string;
+  answer: string;
+  citations: KbCitation[];
+  cached?: boolean;
+  note?: string;
+  error?: string;
+  domain?: string;
+  domain_label?: string;
+  route_mode?: string;
+  domain_confidence?: number | null;
+  route_reason?: string;
+  clarify_options?: KbDomainOption[];
+  switch_options?: KbDomainOption[];
+  rejected?: boolean;
+  reject_reason?: string;
+  top_score?: number | null;
+}
+
 export async function kbQueryStream(
   query: string,
   sessionId: string | null,
   handlers: {
+    domain?: KbDomainCode;
     enableWebSearch?: boolean;
     onSubmitted?: (info: { task_id?: string; session_id: string; cached?: boolean }) => void;
     onProgress?: (ev: KbProgressEvent) => void;
     onDelta?: (delta: string) => void;
   },
   signal?: AbortSignal,
-): Promise<{ session_id: string; answer: string; citations: KbCitation[]; cached?: boolean; note?: string; error?: string }> {
+): Promise<KbQueryStreamResult> {
   const submit = await request<{
     cached?: boolean;
     task_id?: string;
@@ -394,7 +455,21 @@ export async function kbQueryStream(
     answer?: string;
     citations?: KbCitation[];
     message?: string;
-  }>('/api/kb/query', json({ query, session_id: sessionId, is_stream: true, enable_web_search: !!handlers.enableWebSearch }));
+    domain?: string;
+    domain_label?: string;
+    route_mode?: string;
+    domain_confidence?: number | null;
+  }>('/api/kb/query', {
+    ...json({
+      query,
+      session_id: sessionId,
+      is_stream: true,
+      enable_web_search: !!handlers.enableWebSearch,
+      domain: handlers.domain || 'auto',
+    }),
+    timeout: 30000,
+    signal,
+  });
 
   if (submit.cached) {
     handlers.onSubmitted?.({ session_id: submit.session_id, cached: true });
@@ -403,11 +478,18 @@ export async function kbQueryStream(
       answer: submit.answer || '',
       citations: submit.citations || [],
       cached: true,
-      note: submit.message || '命中金融智库 FAQ 极速缓存（0 Token 消耗）',
+      note: submit.message || '命中多域智库 FAQ 极速缓存（0 Token 消耗）',
+      domain: submit.domain,
+      domain_label: submit.domain_label,
+      route_mode: submit.route_mode || 'auto',
+      domain_confidence: submit.domain_confidence ?? 1.0,
     };
   }
 
-  const taskId = submit.task_id || '';
+  const taskId = (submit.task_id || '').trim();
+  if (!taskId) {
+    throw new ApiError('知识库未返回有效的检索任务编号，请重试。', 502);
+  }
   handlers.onSubmitted?.({ task_id: taskId, session_id: submit.session_id, cached: false });
 
   let response: Response;
@@ -418,6 +500,7 @@ export async function kbQueryStream(
       signal: signal ?? AbortSignal.timeout(95000),
     });
   } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
     throw new ApiError((error as Error).name === 'TimeoutError' ? '知识库检索超时，请重试。' : '知识库流式连接失败。');
   }
   if (!response.ok || !response.body) {
@@ -430,14 +513,14 @@ export async function kbQueryStream(
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += value;
+      buffer += value.replace(/\r\n/g, '\n');
       let boundary: number;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         const lines = frame.split('\n');
         const type = lines.find((l) => l.startsWith('event:'))?.slice(6).trim();
-        const payload = lines.find((l) => l.startsWith('data:'))?.slice(5).trim();
+        const payload = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n').trim();
         if (!payload) continue;
         let data: Record<string, unknown>;
         try { data = JSON.parse(payload); } catch { continue; }
@@ -457,6 +540,16 @@ export async function kbQueryStream(
             citations: Array.isArray(data.citations) ? (data.citations as KbCitation[]) : [],
             cached: false,
             error: data.error ? String(data.error) : undefined,
+            domain: data.domain ? String(data.domain) : undefined,
+            domain_label: data.domain_label ? String(data.domain_label) : undefined,
+            route_mode: data.route_mode ? String(data.route_mode) : undefined,
+            domain_confidence: typeof data.domain_confidence === 'number' ? data.domain_confidence : null,
+            route_reason: data.route_reason ? String(data.route_reason) : undefined,
+            clarify_options: Array.isArray(data.clarify_options) ? (data.clarify_options as KbDomainOption[]) : [],
+            switch_options: Array.isArray(data.switch_options) ? (data.switch_options as KbDomainOption[]) : [],
+            rejected: Boolean(data.rejected),
+            reject_reason: data.reject_reason ? String(data.reject_reason) : undefined,
+            top_score: typeof data.top_score === 'number' ? data.top_score : null,
           };
         } else if (type === 'error') {
           throw new ApiError(String(data.error || data.content || '知识库查询失败'));
@@ -489,14 +582,14 @@ export async function kbImportStream(
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += value;
+      buffer += value.replace(/\r\n/g, '\n');
       let boundary: number;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         const lines = frame.split('\n');
         const type = lines.find((l) => l.startsWith('event:'))?.slice(6).trim();
-        const payload = lines.find((l) => l.startsWith('data:'))?.slice(5).trim();
+        const payload = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n').trim();
         if (!payload) continue;
         try {
           const parsed = JSON.parse(payload) as KbImportTask;

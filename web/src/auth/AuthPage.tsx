@@ -1,6 +1,15 @@
-import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion, useMotionValue, useSpring } from 'framer-motion';
 import { ArrowRight, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldCheck, Sparkles, User } from 'lucide-react';
-import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  lazy,
+  type PointerEvent as ReactPointerEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError, api, type Challenge } from '../api';
 import type { Account, Mode } from '../types';
 import { sleep } from '../lib/format';
@@ -8,12 +17,28 @@ import { Starfield } from './Starfield';
 import { Telemetry, Ticker } from './Telemetry';
 import { VerifyOverlay } from './VerifyOverlay';
 import { BrandMark } from '../components/BrandMark';
+import { OB_EASE, useDocumentVisible, useReducedMotionSafe } from '../ui/motion';
+
+const AuthScene3D = lazy(() =>
+  import('../three/AuthScene3D').then((m) => ({ default: m.AuthScene3D })),
+);
 
 type Intent = 'login' | 'register';
 type Phase = 'idle' | 'verifying' | 'granted';
 
-const EASE = [0.22, 1, 0.36, 1] as const;
+interface CtaRipple {
+  id: number;
+  x: number;
+  y: number;
+}
+
 const USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+const TITLE_LINE_1 = Array.from('越见每一比特');
+const TITLE_LINE_2 = Array.from('金融真相');
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
 
 interface Props {
   onAuthed: (account: Account, mode: Mode) => void;
@@ -23,6 +48,15 @@ export function AuthPage({ onAuthed }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<Starfield | null>(null);
+  const cardRafRef = useRef<number>(0);
+  const rippleTimersRef = useRef<number[]>([]);
+  const mountedRef = useRef(true);
+  const seqTimersRef = useRef<number[]>([]);
+  const rippleIdRef = useRef(0);
+
+  const visible = useDocumentVisible();
+  const reducedMotion = useReducedMotionSafe();
+
   const [intent, setIntent] = useState<Intent>(() => (location.pathname === '/register' ? 'register' : 'login'));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -36,10 +70,20 @@ export function AuthPage({ onAuthed }: Props) {
   const [step, setStep] = useState(0);
   const [demo, setDemo] = useState(false);
   const [existing, setExisting] = useState<Account | null>(null);
+  const [ripples, setRipples] = useState<CtaRipple[]>([]);
+  const [use3D, setUse3D] = useState(true);
+  const [warping, setWarping] = useState(false);
+  const handle3DFallback = useCallback(() => setUse3D(false), []);
 
-  // canvas engine lifecycle
+  // CTA 磁吸微动效（位移 <= 6px）
+  const ctaX = useMotionValue(0);
+  const ctaY = useMotionValue(0);
+  const ctaSpringX = useSpring(ctaX, { stiffness: 360, damping: 24 });
+  const ctaSpringY = useSpring(ctaY, { stiffness: 360, damping: 24 });
+
+  // 2D Canvas 降级引擎（仅在 WebGL 不可用时启用，避免双引擎占用 GPU）
   useEffect(() => {
-    if (!canvasRef.current) return;
+    if (use3D || !canvasRef.current) return;
     let field: Starfield | null = null;
     try {
       field = new Starfield(canvasRef.current);
@@ -48,23 +92,36 @@ export function AuthPage({ onAuthed }: Props) {
     } catch {
       /* canvas unsupported – static background remains */
     }
-    return () => field?.stop();
+    return () => { field?.stop(); fieldRef.current = null; };
+  }, [use3D]);
+
+  // cleanup pending card rAF and ripple timers
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (cardRafRef.current) cancelAnimationFrame(cardRafRef.current);
+      rippleTimersRef.current.forEach((id) => window.clearTimeout(id));
+      rippleTimersRef.current = [];
+      seqTimersRef.current.forEach((id) => window.clearTimeout(id));
+      seqTimersRef.current = [];
+    };
   }, []);
 
   // HUD crosshair / coordinates follow the pointer via CSS vars (no React re-render)
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    const xEl = root.querySelector<HTMLElement>('[data-coord-x]');
+    const yEl = root.querySelector<HTMLElement>('[data-coord-y]');
     let frame = 0;
     const move = (e: PointerEvent) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         root.style.setProperty('--px', e.clientX + 'px');
         root.style.setProperty('--py', e.clientY + 'px');
-        const x = root.querySelector<HTMLElement>('[data-coord-x]');
-        const y = root.querySelector<HTMLElement>('[data-coord-y]');
-        if (x) x.textContent = String(Math.round(e.clientX)).padStart(4, '0');
-        if (y) y.textContent = String(Math.round(e.clientY)).padStart(4, '0');
+        if (xEl) xEl.textContent = String(Math.round(e.clientX)).padStart(4, '0');
+        if (yEl) yEl.textContent = String(Math.round(e.clientY)).padStart(4, '0');
       });
     };
     window.addEventListener('pointermove', move, { passive: true });
@@ -111,21 +168,35 @@ export function AuthPage({ onAuthed }: Props) {
   const sequence = async (task: () => Promise<Account>, mode: Mode) => {
     setPhase('verifying');
     setStep(0);
-    const t1 = setTimeout(() => setStep(1), 520);
-    const t2 = setTimeout(() => setStep(2), 1050);
+    const t1 = window.setTimeout(() => { if (mountedRef.current) setStep(1); }, 520);
+    const t2 = window.setTimeout(() => { if (mountedRef.current) setStep(2); }, 1050);
+    seqTimersRef.current = [t1, t2];
     try {
       const [account] = await Promise.all([task(), sleep(1500)]);
-      clearTimeout(t1);
-      clearTimeout(t2);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      if (!mountedRef.current) return;
       setStep(3);
       setPhase('granted');
-      await sleep(620);
-      fieldRef.current?.setWarp(true);
-      await sleep(420);
-      onAuthed(account, mode);
+      if (reducedMotion) {
+        await sleep(160);
+        if (!mountedRef.current) return;
+        setWarping(true);
+        fieldRef.current?.setWarp(true);
+        await sleep(140);
+      } else {
+        await sleep(300);
+        if (!mountedRef.current) return;
+        setWarping(true);
+        fieldRef.current?.setWarp(true);
+        await sleep(480);
+      }
+      if (mountedRef.current) onAuthed(account, mode);
     } catch (error) {
-      clearTimeout(t1);
-      clearTimeout(t2);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      if (!mountedRef.current) return;
+      setWarping(false);
       setPhase('idle');
       setFeedback({ text: (error as Error).message || '验证失败，请重试。', error: true });
       loadChallenge();
@@ -165,22 +236,76 @@ export function AuthPage({ onAuthed }: Props) {
   };
 
   const onCardMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    const card = e.currentTarget;
+    const cx = e.clientX;
+    const cy = e.clientY;
+    if (cardRafRef.current) cancelAnimationFrame(cardRafRef.current);
+    cardRafRef.current = requestAnimationFrame(() => {
+      cardRafRef.current = 0;
+      const rect = card.getBoundingClientRect();
+      const rx = cx - rect.left;
+      const ry = cy - rect.top;
+      card.style.setProperty('--mx', `${rx.toFixed(1)}px`);
+      card.style.setProperty('--my', `${ry.toFixed(1)}px`);
+      if (!reducedMotion) {
+        const nx = (rx / Math.max(1, rect.width) - 0.5) * 2;
+        const ny = (ry / Math.max(1, rect.height) - 0.5) * 2;
+        card.style.setProperty('--tilt-x', `${(-ny * 2.8).toFixed(2)}deg`);
+        card.style.setProperty('--tilt-y', `${(nx * 3.2).toFixed(2)}deg`);
+      }
+    });
+  };
+
+  const onCardLeave = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.currentTarget.style.setProperty('--tilt-x', '0deg');
+    e.currentTarget.style.setProperty('--tilt-y', '0deg');
   };
 
   const register = intent === 'register';
   const busy = phase !== 'idle';
 
+  const onCtaMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (reducedMotion || busy) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = e.clientX - (rect.left + rect.width / 2);
+    const dy = e.clientY - (rect.top + rect.height / 2);
+    ctaX.set(clamp(dx * 0.14, -6, 6));
+    ctaY.set(clamp(dy * 0.24, -6, 6));
+  };
+
+  const onCtaLeave = () => {
+    ctaX.set(0);
+    ctaY.set(0);
+  };
+
+  const onCtaDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (reducedMotion || busy) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const id = ++rippleIdRef.current;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    setRipples((prev) => [...prev.slice(-2), { id, x, y }]);
+    const timerId = window.setTimeout(() => {
+      setRipples((prev) => prev.filter((item) => item.id !== id));
+    }, 650);
+    rippleTimersRef.current.push(timerId);
+  };
+
   return (
-    <div className="auth" ref={rootRef}>
+    <div className={`auth${!visible ? ' is-paused' : ''}`} ref={rootRef}>
       <div className="auth-aurora" aria-hidden="true">
         <i className="a1" />
         <i className="a2" />
         <i className="a3" />
       </div>
-      <canvas ref={canvasRef} className="auth-canvas" aria-hidden="true" />
+      {use3D ? (
+        <Suspense fallback={null}>
+          <AuthScene3D warp={warping} onFallback={handle3DFallback} />
+        </Suspense>
+      ) : (
+        <canvas ref={canvasRef} className="auth-canvas" aria-hidden="true" />
+      )}
+      <div className="auth-matrix" aria-hidden="true" />
       <div className="auth-scan" aria-hidden="true" />
       <div className="auth-grain" aria-hidden="true" />
       <div className="auth-hud" aria-hidden="true">
@@ -199,7 +324,7 @@ export function AuthPage({ onAuthed }: Props) {
 
       <header className="auth-top">
         <div className="auth-brand">
-          <BrandMark size={30} animated />
+          <BrandMark size={30} animated={visible && !reducedMotion} />
           <span>越界问数</span>
           <em>HANYUE · INSIGHT ENGINE</em>
         </div>
@@ -210,34 +335,72 @@ export function AuthPage({ onAuthed }: Props) {
       </header>
 
       <main className="auth-stage">
-        <motion.section
-          className="auth-hero"
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 1.1, ease: EASE, delay: 0.15 }}
-        >
-          <div className="hero-eyebrow">
-            <span className="eyebrow-line" />
-            AI 金融业务智能问数平台 · v4.2
-          </div>
-          <h1 className="hero-title">
-            <span className="hero-title-line">越见每一比特</span>
-            <span className="hero-title-line accent">金融真相</span>
-          </h1>
-          <p className="hero-copy">
-            用一句自然语言驱动金融业务数仓，覆盖客户、交易、理财、信贷、风控与催收。语义解析、只读 SQL 审计与可视化洞察，在
-            <b> 2 秒</b>内一次完成。
-          </p>
-          <Telemetry />
-        </motion.section>
+        <section className="auth-hero">
+          <motion.div
+            className="hero-editorial"
+            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.85, ease: OB_EASE, delay: reducedMotion ? 0 : 0.08 }}
+          >
+            <div className="hero-eyebrow">
+              <span className="eyebrow-line" />
+              AI 金融业务智能问数平台 · v4.2
+            </div>
+            <h1 className="hero-title" aria-label="越见每一比特 金融真相">
+              <span className="hero-title-line" aria-hidden="true">
+                {TITLE_LINE_1.map((ch, idx) => (
+                  <motion.span
+                    key={`l1-${idx}`}
+                    className="hero-char"
+                    initial={reducedMotion ? false : { opacity: 0, y: 14, filter: 'blur(6px)' }}
+                    animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                    transition={{
+                      duration: reducedMotion ? 0 : 0.44,
+                      delay: reducedMotion ? 0 : 0.14 + idx * 0.03,
+                      ease: OB_EASE,
+                    }}
+                  >
+                    {ch}
+                  </motion.span>
+                ))}
+              </span>
+              <span className="hero-title-line accent" aria-hidden="true">
+                {TITLE_LINE_2.map((ch, idx) => (
+                  <motion.span
+                    key={`l2-${idx}`}
+                    className="hero-char"
+                    initial={reducedMotion ? false : { opacity: 0, y: 14, filter: 'blur(6px)' }}
+                    animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                    transition={{
+                      duration: reducedMotion ? 0 : 0.44,
+                      delay: reducedMotion ? 0 : 0.34 + idx * 0.03,
+                      ease: OB_EASE,
+                    }}
+                  >
+                    {ch}
+                  </motion.span>
+                ))}
+              </span>
+            </h1>
+            <p className="hero-copy">
+              用一句自然语言驱动金融业务数仓，覆盖客户、交易、理财、信贷、风控与催收。
+              <br className="hero-copy-br" />
+              语义解析、只读 SQL 审计与可视化洞察，在<b> 2 秒</b>内一次完成。
+            </p>
+            <Telemetry />
+          </motion.div>
+
+          {use3D && <div className="hero-3d-stage" data-core-anchor aria-hidden="true" />}
+        </section>
 
         <motion.section
           className="auth-panel"
-          initial={{ opacity: 0, y: 30, scale: 0.98 }}
+          initial={reducedMotion ? false : { opacity: 0, y: 28, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 1, ease: EASE, delay: 0.35 }}
+          transition={{ duration: reducedMotion ? 0 : 0.95, ease: OB_EASE, delay: reducedMotion ? 0 : 0.28 }}
         >
-          <div className="glass" onPointerMove={onCardMove}>
+          <div className="glass glass-3d" onPointerMove={onCardMove} onPointerLeave={onCardLeave}>
+            <div className="glass-specular" aria-hidden="true" />
             <div className="glass-sheen" aria-hidden="true" />
             <div className="glass-head">
               <span className="mono-tag">SECURE ACCESS · NODE 07</span>
@@ -247,7 +410,7 @@ export function AuthPage({ onAuthed }: Props) {
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.28, ease: EASE }}
+                  transition={{ duration: 0.28, ease: OB_EASE }}
                 >
                   <h2>{register ? '创建越界账号' : existing ? `欢迎回来，${existing.username}` : '欢迎回来'}</h2>
                   <p>{register ? '注册后即可接入金融业务数据引擎' : '登录以连接金融业务数据引擎'}</p>
@@ -285,7 +448,7 @@ export function AuthPage({ onAuthed }: Props) {
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.35, ease: EASE }}
+                  transition={{ duration: 0.35, ease: OB_EASE }}
                 >
                   <span className="dot-live" />
                   <span>
@@ -296,7 +459,7 @@ export function AuthPage({ onAuthed }: Props) {
               )}
             </AnimatePresence>
 
-            <motion.form layout transition={{ duration: 0.42, ease: EASE }} className="auth-form" onSubmit={submit} noValidate>
+            <motion.form layout transition={{ duration: 0.42, ease: OB_EASE }} className="auth-form" onSubmit={submit} noValidate>
               <Field icon={<User size={16} />} label="账号">
                 <input
                   value={username}
@@ -337,7 +500,7 @@ export function AuthPage({ onAuthed }: Props) {
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.38, ease: EASE }}
+                    transition={{ duration: 0.38, ease: OB_EASE }}
                     style={{ overflow: 'hidden' }}
                   >
                     <Field icon={<KeyRound size={16} />} label="确认密码">
@@ -416,8 +579,20 @@ export function AuthPage({ onAuthed }: Props) {
                 </AnimatePresence>
               </div>
 
-              <motion.button type="submit" className="cta" whileTap={{ scale: 0.985 }} disabled={busy}>
+              <motion.button
+                type="submit"
+                className="cta"
+                style={reducedMotion ? undefined : { x: ctaSpringX, y: ctaSpringY }}
+                onPointerMove={onCtaMove}
+                onPointerLeave={onCtaLeave}
+                onPointerDown={onCtaDown}
+                whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+                disabled={busy}
+              >
                 <span className="cta-shimmer" aria-hidden="true" />
+                {ripples.map((r) => (
+                  <span key={r.id} className="cta-ripple" style={{ left: r.x, top: r.y }} aria-hidden="true" />
+                ))}
                 <span>{register ? '创建账号并进入' : '进入问数工作台'}</span>
                 <ArrowRight size={17} className="cta-arrow" />
               </motion.button>

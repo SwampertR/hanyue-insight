@@ -62,15 +62,45 @@ export function download(name: string, href: string) {
   const a = document.createElement('a');
   a.href = href;
   a.download = name;
-  document.body.append(a);
+  document.body.appendChild(a);
   a.click();
   a.remove();
 }
 
+export function downloadBlob(name: string, content: BlobPart, mime = 'text/plain;charset=utf-8;') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  download(name, url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 export function csv(rows: (string | number | null)[][]): string {
   const esc = (v: string | number | null) =>
-    '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replaceAll('"', '""') + '"';
+    '"' + String(v ?? '').replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""') + '"';
   return '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
+}
+
+/** HTML 实体转义，防止 ECharts HTML Tooltip 等场景出现存储型 XSS。 */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** 仅放行安全 HTTP(S) 外链协议，拦截 javascript: / data: 等危险 URI。 */
+export function safeHttpUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

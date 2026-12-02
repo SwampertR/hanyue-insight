@@ -472,6 +472,9 @@
 }
 
 .adm-btn.ghost {
+  width: auto;
+  height: auto;
+  flex-shrink: 0;
   background: var(--ws-surface);
   color: var(--ws-ink-2);
 }
@@ -2366,6 +2369,7 @@
 .kb-page { gap: 16px; }
 .kb-hero { display: flex; flex-direction: column; gap: 14px; }
 .kb-hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.kb-hero-top > .adm-btn { align-self: flex-start; flex-shrink: 0; }
 .kb-hero-title { display: flex; align-items: flex-start; gap: 14px; flex: 1; min-width: 260px; }
 .kb-emblem { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0; background: linear-gradient(135deg, var(--ws-accent-soft), rgba(56,189,248,0.16)); border: 1px solid var(--ws-accent-ring); color: var(--ws-accent); }
 .kb-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -3034,6 +3038,22 @@
   border: 1px solid rgba(56, 189, 248, 0.38);
   color: #38bdf8;
 }
+:root:not([data-theme='dark']) .kb-mcp-toggle.on {
+  border-color: rgba(2, 132, 199, 0.48);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(16, 185, 129, 0.1));
+  color: #0369a1;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.12);
+}
+:root:not([data-theme='dark']) .kb-mcp-toggle.on .kb-mcp-state {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #075985;
+}
+:root:not([data-theme='dark']) .kb-mode-badge.mcp {
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(2, 132, 199, 0.32);
+  color: #0369a1;
+}
 @media (max-width: 640px) {
   .kb-composer {
     flex-wrap: wrap;
@@ -3153,6 +3173,11 @@
   border: 1px solid rgba(56, 189, 248, 0.35);
   color: #38bdf8;
   white-space: nowrap;
+}
+:root:not([data-theme='dark']) .kb-img-pill {
+  background: rgba(14, 165, 233, 0.11);
+  border-color: rgba(2, 132, 199, 0.32);
+  color: #0369a1;
 }
 .kb-batch-right {
   display: inline-flex;
@@ -3386,4 +3411,806 @@
   width: 100%;
   justify-content: center;
   margin-top: auto;
+}
+
+
+/* ============================================================================
+ * Obsidian Quant Observatory · Secondary & Governance Overrides (Stage 4)
+ * RAG Knowledge Hub · Starfield Lineage · Cipher Simulator · Catalog · RBAC
+ * ============================================================================ */
+
+/* ---- Unified Liquid Glass Cards & Governance KPIs ---- */
+.adm-page {
+  animation: ob-page-reveal 0.42s var(--ease-out) both;
+}
+
+@keyframes ob-page-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.adm-eyebrow {
+  color: var(--q-gold);
+  letter-spacing: 0.16em;
+}
+
+.adm-card {
+  position: relative;
+  border-radius: var(--r-lg);
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--ob-surface-shadow);
+}
+
+.adm-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--ob-specular), transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.adm-kpi {
+  position: relative;
+  border-radius: 16px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  backdrop-filter: blur(16px) saturate(135%);
+  box-shadow: var(--ob-surface-shadow);
+  transition: transform 0.2s var(--ease-out), border-color 0.2s;
+}
+
+.adm-kpi:hover {
+  transform: translateY(-2px);
+  border-color: var(--ws-border-strong);
+}
+
+.adm-kpi-val strong,
+.kb-kpi strong,
+.kb-kg-stat strong,
+.dict-rows {
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-btn.primary {
+  background: linear-gradient(135deg, var(--q-sky), var(--q-cyan));
+  color: #041019;
+  font-weight: 650;
+  border: 1px solid rgba(94, 234, 212, 0.36);
+  box-shadow: 0 8px 22px -8px rgba(56, 189, 248, 0.48);
+}
+
+:root:not([data-theme='dark']) .adm-btn.primary {
+  color: #ffffff;
+}
+
+.adm-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 12px 26px -8px rgba(94, 234, 212, 0.56);
+}
+
+/* ---- Catalog & Dictionary Optical Cards ---- */
+.ob-metric-card {
+  height: 100%;
+  border-radius: 18px;
+  padding: 18px;
+  transition: transform 0.2s var(--ease-out), border-color 0.2s;
+}
+
+.ob-metric-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(94, 234, 212, 0.34);
+}
+
+.dict-item {
+  border-radius: 14px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  transition: border-color 0.18s;
+}
+
+.dict-item:hover {
+  border-color: var(--ws-border-strong);
+}
+
+.adm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 82;
+  background: rgba(2, 4, 8, 0.76);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.adm-modal.ob-surface {
+  border-radius: var(--r-xl);
+  background: rgba(8, 12, 20, 0.94);
+  border-color: var(--ws-border-strong);
+}
+
+:root:not([data-theme='dark']) .adm-modal.ob-surface {
+  background: rgba(255, 255, 255, 0.96);
+}
+
+/* ---- RAG Knowledge Hub (.kb-page) ---- */
+.kb-kpi.ob-surface {
+  border-radius: 16px;
+  padding: 15px 17px;
+}
+
+.kb-kpi.ob-surface--gold strong {
+  color: var(--q-gold);
+}
+
+/* Gold Lightning Cache Hit Strip */
+.ob-cache-strip {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(245, 183, 79, 0.16), rgba(245, 183, 79, 0.05) 55%, rgba(94, 234, 212, 0.08));
+  border: 1px solid rgba(245, 183, 79, 0.34);
+  color: var(--q-gold);
+  box-shadow: 0 8px 24px -14px rgba(245, 183, 79, 0.42);
+}
+
+.ob-cache-strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: linear-gradient(105deg, transparent 15%, rgba(245, 183, 79, 0.22) 50%, transparent 85%);
+  transform: translate3d(-130%, 0, 0);
+  animation: ob-cache-shimmer 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes ob-cache-shimmer {
+  0% {
+    transform: translate3d(-130%, 0, 0);
+  }
+  55%,
+  100% {
+    transform: translate3d(340%, 0, 0);
+  }
+}
+
+.ob-cache-bolt {
+  color: var(--q-gold);
+  filter: drop-shadow(0 0 6px rgba(245, 183, 79, 0.65));
+}
+
+/* Real-time Optical Flow Pipeline (.ob-pipe-box) */
+.ob-pipe-box {
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: rgba(8, 12, 20, 0.56);
+  border: 1px solid var(--ws-border-strong);
+}
+
+:root:not([data-theme='dark']) .ob-pipe-box {
+  background: rgba(241, 244, 248, 0.85);
+}
+
+.ob-pipe-flow {
+  align-items: center;
+  gap: 0;
+  row-gap: 8px;
+}
+
+.kb-pipe-node-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.kb-pipe-conn {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 2px;
+  margin: 0 4px;
+  border-radius: 999px;
+  background: var(--ws-border-strong);
+  overflow: hidden;
+}
+
+.kb-pipe-conn.lit {
+  background: linear-gradient(90deg, var(--ws-pos), var(--q-cyan));
+}
+
+.kb-pipe-conn.flowing {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.kb-pipe-conn.flowing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, var(--q-cyan), var(--q-gold), transparent);
+  animation: ob-pipe-flow-dot 1.1s linear infinite;
+}
+
+@keyframes ob-pipe-flow-dot {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0);
+  }
+}
+
+/* Hardcover Financial Research Report Cards (.ob-report-card) */
+.ob-report-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding-top: 20px;
+  transition: transform 0.22s var(--ease-out), border-color 0.22s, box-shadow 0.22s;
+}
+
+.ob-report-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--q-sky), var(--q-cyan), rgba(245, 183, 79, 0.72));
+  opacity: 0.78;
+}
+
+.ob-report-card.is-def::before {
+  background: linear-gradient(90deg, var(--q-gold), #fde68a, var(--q-cyan));
+  opacity: 0.95;
+}
+
+.ob-report-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(94, 234, 212, 0.34);
+}
+
+/* Citation Confidence Meter */
+.ob-cite-item {
+  border-radius: 13px;
+  padding: 12px 14px;
+  background: rgba(8, 12, 20, 0.5);
+  border: 1px solid var(--ws-border);
+}
+
+:root:not([data-theme='dark']) .ob-cite-item {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.kb-cite-meter {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ws-border);
+  margin: 2px 0 9px;
+  overflow: hidden;
+}
+
+.kb-cite-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--q-sky), var(--q-cyan));
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+  transition: width 0.55s var(--ease-out);
+}
+
+.kb-cite-meter-fill.high {
+  background: linear-gradient(90deg, var(--ws-pos), var(--q-cyan), var(--q-gold));
+  box-shadow: 0 0 12px rgba(245, 183, 79, 0.45);
+}
+
+/* Gravitational Dropzone with Breathing Ripples */
+.ob-dropzone {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1.5px dashed var(--ws-border-strong);
+  background: rgba(8, 12, 20, 0.45);
+  transition: border-color 0.22s, background 0.22s, box-shadow 0.22s, transform 0.22s;
+}
+
+:root:not([data-theme='dark']) .ob-dropzone {
+  background: rgba(241, 244, 248, 0.72);
+}
+
+.ob-dropzone.over {
+  border-style: solid;
+  border-color: var(--q-cyan);
+  background: rgba(94, 234, 212, 0.08);
+  box-shadow:
+    0 0 0 4px rgba(94, 234, 212, 0.14),
+    0 0 42px -10px rgba(56, 189, 248, 0.45);
+  transform: scale(1.005);
+}
+
+.kb-drop-ripple {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.kb-drop-ripple i {
+  position: absolute;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(94, 234, 212, 0.45);
+  animation: ob-drop-wave 1.8s var(--ease-out) infinite;
+}
+
+.kb-drop-ripple i:last-child {
+  animation-delay: 0.9s;
+  border-color: rgba(245, 183, 79, 0.38);
+}
+
+@keyframes ob-drop-wave {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+
+/* ---- Interstellar Lineage Topology Star Map (.adm-lineage-stage) ---- */
+.adm-lineage-stage {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 68% 60% at 50% 48%, rgba(56, 189, 248, 0.12), transparent 68%),
+    radial-gradient(ellipse 42% 40% at 78% 22%, rgba(245, 183, 79, 0.08), transparent 64%),
+    #05080f;
+  border: 1px solid rgba(148, 197, 255, 0.12);
+}
+
+:root:not([data-theme='dark']) .adm-lineage-stage {
+  background:
+    radial-gradient(ellipse 68% 60% at 50% 48%, rgba(2, 132, 199, 0.06), transparent 68%),
+    #f8fafc;
+}
+
+.adm-lineage-streams {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.12;
+  z-index: 0;
+}
+
+.lineage-flow-path {
+  fill: none;
+  stroke-width: 1.4;
+  stroke-dasharray: 8 18;
+  animation: ob-lineage-dash 16s linear infinite;
+}
+
+.lineage-flow-path.p1 {
+  stroke: var(--q-cyan);
+}
+
+.lineage-flow-path.p2 {
+  stroke: var(--q-gold);
+  animation-direction: reverse;
+  animation-duration: 22s;
+}
+
+@keyframes ob-lineage-dash {
+  to {
+    stroke-dashoffset: -260;
+  }
+}
+
+.adm-lineage-stage .adm-lineage-canvas {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.dot-legend.fk {
+  background: var(--q-sky) !important;
+  box-shadow: 0 0 8px var(--q-sky);
+}
+
+.dot-legend.met {
+  background: var(--q-gold) !important;
+  box-shadow: 0 0 8px var(--q-gold);
+}
+
+.dot-legend.rbac {
+  background: var(--ws-neg) !important;
+  box-shadow: 0 0 8px var(--ws-neg);
+}
+
+.kb-kg-canvas-wrap {
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 64% 58% at 50% 50%, rgba(94, 234, 212, 0.09), transparent 70%),
+    #05080f;
+  border: 1px solid rgba(148, 197, 255, 0.12);
+}
+
+:root:not([data-theme='dark']) .kb-kg-canvas-wrap {
+  background:
+    radial-gradient(ellipse 64% 58% at 50% 50%, rgba(2, 132, 199, 0.05), transparent 70%),
+    #f8fafc;
+}
+
+/* ---- Cipher Scramble Masking Simulator (.adm-sim-card) ---- */
+.ob-cipher-box {
+  background: rgba(5, 8, 14, 0.85) !important;
+  border: 1px solid rgba(245, 183, 79, 0.34) !important;
+  box-shadow: inset 0 0 22px rgba(245, 183, 79, 0.08);
+}
+
+.ob-cipher-box code {
+  color: var(--q-gold) !important;
+  letter-spacing: 0.06em;
+  font-weight: 650;
+}
+
+:root:not([data-theme='dark']) .ob-cipher-box {
+  background: #0b101b !important;
+}
+
+/* ---- High-Craft YAML Unified Diff Viewer (.ob-diff-box) ---- */
+.ob-diff-box {
+  border-radius: 14px;
+  background: var(--ws-code-bg);
+  border: 1px solid var(--ws-border-strong);
+  padding: 10px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ob-diff-box .diff-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 2px 14px 2px 0;
+  line-height: 1.65;
+  white-space: pre;
+}
+
+.ob-diff-box .diff-ln {
+  width: 44px;
+  padding-right: 10px;
+  text-align: right;
+  color: #52637a;
+  user-select: none;
+  flex-shrink: 0;
+  border-right: 1px solid rgba(148, 197, 255, 0.1);
+}
+
+.ob-diff-box .diff-code {
+  flex: 1;
+  min-width: 0;
+}
+
+.ob-diff-box .diff-line.add {
+  background: rgba(52, 211, 153, 0.13);
+  color: #6ee7b7;
+}
+
+.ob-diff-box .diff-line.del {
+  background: rgba(251, 113, 133, 0.14);
+  color: #fda4af;
+}
+
+.ob-diff-box .diff-line.hunk {
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+}
+
+.ob-diff-box .diff-line.meta {
+  color: #f5b74f;
+  font-weight: 600;
+}
+
+/* ---- RBAC Locked Matrix (Refined Hatching & Champagne Authority) ---- */
+.adm-locked-card {
+  background-image:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(148, 197, 255, 0.025) 0px,
+      rgba(148, 197, 255, 0.025) 10px,
+      transparent 10px,
+      transparent 20px
+    );
+  border-color: rgba(245, 183, 79, 0.24);
+}
+
+.adm-locked-icon-ring {
+  border: 1px solid rgba(245, 183, 79, 0.38);
+  background: radial-gradient(circle, rgba(245, 183, 79, 0.18), rgba(245, 183, 79, 0.04));
+  color: var(--q-gold);
+  box-shadow: 0 0 28px -6px rgba(245, 183, 79, 0.45);
+}
+
+.adm-locked-badge {
+  color: var(--q-gold);
+  background: var(--q-gold-soft);
+  border: 1px solid rgba(245, 183, 79, 0.32);
+}
+
+.adm-locked-tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(148, 197, 255, 0.02) 0px,
+      rgba(148, 197, 255, 0.02) 8px,
+      transparent 8px,
+      transparent 16px
+    ),
+    var(--ws-surface-2);
+  border: 1px solid var(--ws-border);
+  transition: border-color 0.2s, transform 0.2s var(--ease-out), box-shadow 0.2s;
+}
+
+.adm-locked-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 183, 79, 0.34);
+}
+
+.adm-locked-tile.active {
+  border-color: rgba(245, 183, 79, 0.48);
+  box-shadow: 0 0 0 1px rgba(245, 183, 79, 0.18), 0 12px 26px -14px rgba(245, 183, 79, 0.32);
+}
+
+.adm-locked-idx {
+  font-family: var(--font-mono);
+  color: var(--q-gold);
+}
+
+.adm-locked-tile-ico {
+  color: var(--q-gold);
+  opacity: 0.78;
+}
+
+/* Micro-layout polish for badges, KG toolbar buttons, and toast clearance */
+.kb-ro-pill,
+.kb-kg-card .kb-group-actions .adm-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kb-kg-card .kb-group-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.toast-stack {
+  top: 64px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adm-page,
+  .ob-cache-strip::after,
+  .kb-pipe-conn.flowing::after,
+  .kb-drop-ripple i,
+  .lineage-flow-path {
+    animation: none !important;
+  }
+}
+
+/* ==================== Multi-Domain RAG Knowledge Switcher & Routing Badges ==================== */
+.kb-domain-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  margin-bottom: 12px;
+}
+.kb-domain-bar-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ws-muted);
+  margin-right: 2px;
+}
+.kb-domain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-2);
+  color: var(--ws-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.kb-domain-pill:hover {
+  border-color: var(--ws-accent);
+  color: var(--ws-ink-strong, #fff);
+  transform: translateY(-1px);
+}
+.kb-domain-pill.active {
+  background: linear-gradient(135deg, rgba(245, 183, 79, 0.2), rgba(56, 189, 248, 0.16));
+  border-color: var(--ws-accent);
+  color: var(--ws-accent);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(245, 183, 79, 0.25);
+}
+.kb-domain-pill.locked {
+  opacity: 0.78;
+  border-style: dashed;
+}
+.kb-domain-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 11px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--ws-muted);
+}
+.kb-domain-pill.active .kb-domain-cnt {
+  background: rgba(245, 183, 79, 0.25);
+  color: var(--ws-accent);
+}
+.kb-domain-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  white-space: nowrap;
+}
+.kb-domain-tag.sm {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  width: fit-content;
+}
+.kb-route-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+.kb-route-badge.explicit {
+  background: rgba(52, 211, 153, 0.15);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.35);
+}
+.kb-route-badge.auto {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.kb-route-badge.clarify {
+  background: rgba(245, 183, 79, 0.18);
+  color: #f5b74f;
+  border-color: rgba(245, 183, 79, 0.4);
+}
+.kb-route-badge.rejected,
+.kb-route-badge.rbac {
+  background: rgba(248, 113, 113, 0.16);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.38);
+}
+.kb-action-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.32);
+}
+.kb-action-chips.clarify {
+  background: rgba(245, 183, 79, 0.08);
+  border-color: rgba(245, 183, 79, 0.35);
+}
+.kb-action-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-muted);
+  margin-right: 4px;
+}
+.kb-action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+  color: var(--ws-ink);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.kb-action-chip:hover:not(:disabled) {
+  border-color: var(--ws-accent);
+  color: var(--ws-accent);
+  transform: translateY(-1px);
+}
+.kb-action-chip.primary {
+  background: rgba(245, 183, 79, 0.16);
+  border-color: rgba(245, 183, 79, 0.45);
+  color: var(--ws-accent);
+}
+.kb-target-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.kb-module-input {
+  min-width: 220px;
+}
+:root:not([data-theme='dark']) .kb-domain-pill.active {
+  background: linear-gradient(135deg, rgba(183, 121, 31, 0.12), rgba(2, 132, 199, 0.1));
+  color: #975a16;
+  border-color: #b7791f;
+}
+:root:not([data-theme='dark']) .kb-domain-tag {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.28);
+}
+:root:not([data-theme='dark']) .kb-route-badge.explicit {
+  background: rgba(4, 120, 87, 0.1);
+  color: #047857;
+}
+:root:not([data-theme='dark']) .kb-route-badge.auto {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+}
+:root:not([data-theme='dark']) .kb-route-badge.clarify {
+  background: rgba(183, 121, 31, 0.12);
+  color: #975a16;
+}
+:root:not([data-theme='dark']) .kb-route-badge.rejected,
+:root:not([data-theme='dark']) .kb-route-badge.rbac {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
 }

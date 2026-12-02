@@ -18,17 +18,25 @@ interface Props {
 export function AdminJobs({ onToast }: Props) {
   const [jobs, setJobs] = useState<ScheduledJobItem[]>([]);
   const [runs, setRuns] = useState<JobRunItem[]>([]);
-  const [runningCode, setRunningCode] = useState<string | null>(null);
-  const [intervals, setIntervals] = useState<Record<string, number>>({});
+  const [runningCodes, setRunningCodes] = useState<Set<string>>(() => new Set());
+  const [intervals, setIntervals] = useState<Record<string, string>>({});
 
-  const load = useCallback(async () => {
+  const clampInterval = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return Math.max(5, Math.min(10080, fallback));
+    return Math.max(5, Math.min(10080, Math.round(n)));
+  };
+
+  const load = useCallback(async (reset = false) => {
     try {
       const res = await api.adminJobs();
       setJobs(res.jobs);
       setRuns(res.runs);
-      const map: Record<string, number> = {};
-      for (const j of res.jobs) map[j.code] = j.interval_minutes;
-      setIntervals(map);
+      setIntervals((prev) => {
+        const next: Record<string, string> = {};
+        for (const j of res.jobs) next[j.code] = !reset && prev[j.code] !== undefined ? prev[j.code] : String(j.interval_minutes);
+        return next;
+      });
     } catch (e) {
       onToast((e as Error).message || '加载定时任务失败', 'err');
     }
@@ -39,38 +47,37 @@ export function AdminJobs({ onToast }: Props) {
   }, [load]);
 
   const handleRunNow = async (job: ScheduledJobItem) => {
-    setRunningCode(job.code);
+    setRunningCodes((prev) => new Set(prev).add(job.code));
     try {
       const res = await api.adminRunJob(job.code);
       onToast(`${job.name}执行完成（${res.duration_ms} ms）：${res.message}`, res.status === 'success' ? 'ok' : 'err');
-      await load();
+      await load(false);
     } catch (e) {
       onToast((e as Error).message || '任务执行失败', 'err');
     } finally {
-      setRunningCode(null);
+      setRunningCodes((prev) => { const next = new Set(prev); next.delete(job.code); return next; });
     }
   };
 
   const handleToggleJob = async (job: ScheduledJobItem) => {
     const nextEnabled = !job.enabled;
+    const val = clampInterval(intervals[job.code], job.interval_minutes);
     try {
-      await api.adminUpdateJob(job.code, {
-        enabled: nextEnabled,
-        interval_minutes: intervals[job.code] || job.interval_minutes,
-      });
+      await api.adminUpdateJob(job.code, { enabled: nextEnabled, interval_minutes: val });
       onToast(`${job.name}已${nextEnabled ? '开启自动调度' : '暂停调度'}`, 'ok');
-      await load();
+      await load(false);
     } catch (e) {
       onToast((e as Error).message || '更新调度配置失败', 'err');
     }
   };
 
   const handleSaveInterval = async (job: ScheduledJobItem) => {
-    const val = Math.max(5, Math.min(10080, Number(intervals[job.code]) || job.interval_minutes));
+    const val = clampInterval(intervals[job.code], job.interval_minutes);
     try {
       await api.adminUpdateJob(job.code, { enabled: Boolean(job.enabled), interval_minutes: val });
+      setIntervals((prev) => ({ ...prev, [job.code]: String(val) }));
       onToast(`已调整「${job.name}」执行周期为每 ${val} 分钟`, 'ok');
-      await load();
+      await load(false);
     } catch (e) {
       onToast((e as Error).message || '保存周期失败', 'err');
     }
@@ -84,14 +91,14 @@ export function AdminJobs({ onToast }: Props) {
           <h2>定时任务与自动化巡检中心</h2>
           <p>内置 4 项真实后端异步巡检任务，支持在线启停、周期调节与一键手动触发，持续保障 MySQL 元数据同步与 SQL 评测基线健康。</p>
         </div>
-        <button type="button" className="adm-btn ghost" onClick={load}>
+        <button type="button" className="adm-btn ghost" onClick={() => load(true)}>
           <RefreshCw size={14} /> 刷新状态
         </button>
       </div>
 
       <div className="adm-job-grid">
         {jobs.map((job) => {
-          const isRunning = runningCode === job.code;
+          const isRunning = runningCodes.has(job.code);
           return (
             <div key={job.code} className="adm-card adm-job-card">
               <div className="adm-job-top">
@@ -128,8 +135,8 @@ export function AdminJobs({ onToast }: Props) {
                     type="number"
                     min={5}
                     max={10080}
-                    value={intervals[job.code] ?? job.interval_minutes}
-                    onChange={(e) => setIntervals((prev) => ({ ...prev, [job.code]: Number(e.target.value) }))}
+                    value={intervals[job.code] ?? String(job.interval_minutes)}
+                    onChange={(e) => setIntervals((prev) => ({ ...prev, [job.code]: e.target.value }))}
                   />
                   <span>分钟</span>
                   <button type="button" className="adm-mini-btn" onClick={() => handleSaveInterval(job)}>

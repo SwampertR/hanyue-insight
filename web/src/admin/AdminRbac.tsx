@@ -31,6 +31,7 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
   const [requests, setRequests] = useState<PermissionRequestItem[]>([]);
   const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
   const [savingUser, setSavingUser] = useState<number | null>(null);
+  const [reviewingId, setReviewingId] = useState<number | null>(null);
 
   // Create group form
   const [gCode, setGCode] = useState('');
@@ -80,8 +81,8 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
         branch: d.branch || null,
         groups: d.groups,
       });
+      setUsers((prev) => prev.map((it) => (it.id === u.id ? { ...it, status: d.status, role: d.role, branch: d.branch || null, groups: [...d.groups] } : it)));
       onToast(`已更新账号 ${u.username} 的角色、机构与权限组`, 'ok');
-      await load();
       onProfileRefresh?.();
     } catch (e) {
       onToast((e as Error).message || '更新账号权限失败', 'err');
@@ -101,10 +102,12 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
   };
 
   const handleReview = async (req: PermissionRequestItem, action: 'approve' | 'reject') => {
+    if (reviewingId === req.id) return;
+    setReviewingId(req.id);
     try {
       await api.adminReviewRequest(req.id, {
         action,
-        review_note: reviewNotes[req.id] || (action === 'approve' ? '管理员 yuehan 已审批通过并自动授予访问权限' : '暂不满足当前业务范围'),
+        review_note: reviewNotes[req.id] || (action === 'approve' ? '管理员已审批通过并自动授予访问权限' : '暂不满足当前业务范围'),
       });
       onToast(
         action === 'approve'
@@ -116,23 +119,30 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
       onProfileRefresh?.();
     } catch (e) {
       onToast((e as Error).message || '审批失败', 'err');
+    } finally {
+      setReviewingId(null);
     }
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!gCode.trim() || !gName.trim()) return;
+    const normCode = gCode.trim().toLowerCase();
+    if (!normCode || !gName.trim()) return;
+    if (!/^[a-z][a-z0-9_]{2,31}$/.test(normCode)) {
+      onToast('权限组编码需以小写字母开头，3-32 位小写字母/数字/下划线', 'warn');
+      return;
+    }
     try {
       const patterns = gPatterns
         .split(/[,，\s]+/)
         .map((s) => s.trim())
         .filter(Boolean);
       await api.adminUpsertGroup({
-        code: gCode.trim().toLowerCase(),
+        code: normCode,
         name: gName.trim(),
         description: gDesc.trim(),
         table_patterns: patterns.length ? patterns : ['dim_*'],
-        permissions: ['ask:live', 'dict:read'],
+        permissions: ['query:group', 'dict:read'],
       });
       setGCode('');
       setGName('');
@@ -153,7 +163,7 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
           <span className="adm-eyebrow">RBAC ACCESS CONTROL & APPROVAL WORKFLOW</span>
           <h2>账号权限分配、权限组与审批中心</h2>
           <p>
-            超级管理员 <strong>yuehan</strong> 拥有全部数据域与审批权限；新注册用户默认归属 <code>trial_readonly</code> 只读试用组，需经审批或手工授权后方可访问敏感金融表。
+            超级管理员拥有全部数据域与审批权限；新注册用户默认归属 <code>trial_readonly</code> 只读试用组，需经审批或手工授权后方可访问敏感金融表。
           </p>
         </div>
         <div className="adm-eval-badges">
@@ -218,10 +228,10 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
                           onChange={(e) => setReviewNotes((prev) => ({ ...prev, [r.id]: e.target.value }))}
                           placeholder="审批意见（可选）"
                         />
-                        <button type="button" className="adm-mini-btn pos" onClick={() => handleReview(r, 'approve')}>
+                        <button type="button" className="adm-mini-btn pos" disabled={reviewingId === r.id} onClick={() => handleReview(r, 'approve')}>
                           <CheckCircle2 size={13} /> 通过
                         </button>
-                        <button type="button" className="adm-mini-btn neg" onClick={() => handleReview(r, 'reject')}>
+                        <button type="button" className="adm-mini-btn neg" disabled={reviewingId === r.id} onClick={() => handleReview(r, 'reject')}>
                           <XCircle size={13} /> 驳回
                         </button>
                       </div>

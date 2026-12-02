@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUp, Command, Database, Eraser, Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Domain, Mode } from '../types';
+import { useDocumentVisible, useReducedMotionSafe } from '../ui/motion';
 
 interface SlashItem {
   cmd: string;
@@ -20,6 +21,15 @@ const SLASH_ITEMS: SlashItem[] = [
   { cmd: '/清空', label: '开启全新空白问数会话', prompt: '', action: 'clear' },
 ];
 
+const HERO_EXAMPLES = [
+  '当前金额逾期率是多少？对比各重点分行资产质量…',
+  '当前在贷加权平均年利率是多少？按信贷产品拆解…',
+  '当前理财持仓规模（AUM）与 R1–R5 风险结构分布…',
+  '最近三个月交易金额变化情况与催收回收率表现…',
+];
+
+const STATIC_PLACEHOLDER = '输入金融业务问题，例如：当前金额逾期率是多少、最近三个月交易金额变化情况…（输入 / 唤起快捷指令）';
+
 interface Props {
   value: string;
   onChange: (v: string) => void;
@@ -29,19 +39,83 @@ interface Props {
   mode: Mode;
   domain: Domain;
   onDomain: (d: Domain) => void;
+  variant?: 'hero' | 'dock';
 }
 
-export function Composer({ value, onChange, onSend, onClearSession, busy, mode, domain, onDomain }: Props) {
+export function Composer({
+  value,
+  onChange,
+  onSend,
+  onClearSession,
+  busy,
+  mode,
+  domain,
+  onDomain,
+  variant = 'dock',
+}: Props) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [typedPlaceholder, setTypedPlaceholder] = useState('');
+
+  const reducedMotion = useReducedMotionSafe();
+  const visible = useDocumentVisible();
+  const isHero = variant === 'hero';
 
   // Auto-grow textarea up to 160px
   useEffect(() => {
     const el = areaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = Math.min(160, Math.max(26, el.scrollHeight)) + 'px';
-  }, [value]);
+    const minH = isHero ? 44 : 26;
+    el.style.height = Math.min(160, Math.max(minH, el.scrollHeight)) + 'px';
+  }, [value, isHero]);
+
+  // 欢迎态 Hero 模式下的金融问数示例打字机 Placeholder（聚焦、输入、隐藏页或减动效时立即停止）
+  useEffect(() => {
+    if (!isHero || focused || value.length > 0 || reducedMotion || !visible) {
+      return;
+    }
+
+    let phraseIdx = 0;
+    let charIdx = 0;
+    let deleting = false;
+    let timer = 0;
+
+    const tick = () => {
+      const phrase = HERO_EXAMPLES[phraseIdx];
+      if (!deleting) {
+        charIdx += 1;
+        setTypedPlaceholder(phrase.slice(0, charIdx));
+        if (charIdx >= phrase.length) {
+          deleting = true;
+          timer = window.setTimeout(tick, 1800);
+          return;
+        }
+        timer = window.setTimeout(tick, 58);
+      } else {
+        charIdx -= 1;
+        setTypedPlaceholder(phrase.slice(0, Math.max(0, charIdx)));
+        if (charIdx <= 0) {
+          deleting = false;
+          phraseIdx = (phraseIdx + 1) % HERO_EXAMPLES.length;
+          timer = window.setTimeout(tick, 340);
+          return;
+        }
+        timer = window.setTimeout(tick, 24);
+      }
+    };
+
+    timer = window.setTimeout(tick, 360);
+    return () => window.clearTimeout(timer);
+  }, [isHero, focused, value.length, reducedMotion, visible]);
+
+  const activePlaceholder =
+    isHero && !focused && value.length === 0 && !reducedMotion && visible
+      ? typedPlaceholder
+        ? `${typedPlaceholder}▎`
+        : '向越界金融 AI 提问…'
+      : STATIC_PLACEHOLDER;
 
   const trimmed = value.trim();
   const filterText = trimmed.startsWith('/') ? trimmed.slice(1).toLowerCase() : '';
@@ -85,15 +159,15 @@ export function Composer({ value, onChange, onSend, onClearSession, busy, mode, 
   };
 
   return (
-    <div className="composer-dock">
-      <div className="composer-wrap">
+    <div className={isHero ? 'composer-hero-dock' : 'composer-dock'}>
+      <div className={`composer-wrap ${isHero ? 'is-hero' : ''}`}>
         <AnimatePresence>
           {showPopover && visibleCommands.length > 0 && (
             <motion.div
-              className="slash-popover"
-              initial={{ opacity: 0, y: 8, scale: 0.98 }}
+              className={`slash-popover ob-surface ${isHero ? 'is-below' : ''}`}
+              initial={{ opacity: 0, y: isHero ? -8 : 8, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.98 }}
+              exit={{ opacity: 0, y: isHero ? -6 : 6, scale: 0.98 }}
               transition={{ duration: 0.16 }}
               role="listbox"
               aria-label="快捷分析指令"
@@ -111,14 +185,17 @@ export function Composer({ value, onChange, onSend, onClearSession, busy, mode, 
           )}
         </AnimatePresence>
 
-        <div className={`composer-box ${busy ? 'is-busy' : ''}`}>
+        <div className={`composer-box ob-surface ${isHero ? 'is-hero' : ''} ${busy ? 'is-busy' : ''} ${focused ? 'is-focused' : ''}`}>
+          {isHero && <span className="composer-stream-border" aria-hidden="true" />}
           <textarea
             ref={areaRef}
-            rows={1}
+            rows={isHero ? 2 : 1}
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             onKeyDown={handleKeyDown}
-            placeholder="输入金融业务问题，例如：当前金额逾期率是多少、最近三个月交易金额变化情况…（输入 / 唤起快捷指令）"
+            placeholder={activePlaceholder}
             disabled={busy}
             aria-label="输入金融数据分析问题"
           />
@@ -166,7 +243,7 @@ export function Composer({ value, onChange, onSend, onClearSession, busy, mode, 
             </motion.button>
           </div>
         </div>
-        <p className="composer-hint">语义层编译只读 SQL · 全程可追溯审计 · Enter 发送 · Shift + Enter 换行</p>
+        <p className="composer-hint">语义层编译只读 SQL · 全程可追溯审计 · Enter 发送 · ⌘K 全局指挥舱</p>
       </div>
     </div>
   );

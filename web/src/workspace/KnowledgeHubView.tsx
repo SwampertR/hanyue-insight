@@ -40,8 +40,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { api, kbImportStream, kbQueryStream } from '../api';
 import { KbKnowledgeGraph } from './KbKnowledgeGraph';
-import { uid } from '../lib/format';
-import type { Account, KbCitation, KbGroup, KbImportTask, KbOverview, KbUnit, Mode } from '../types';
+import { safeHttpUrl, uid } from '../lib/format';
+import type { Account, KbCitation, KbDomainCode, KbDomainInfo, KbDomainOption, KbGroup, KbImportTask, KbOverview, KbUnit, Mode } from '../types';
+import { CountUp } from '../ui/CountUp';
 
 interface Props {
   account: Account;
@@ -54,6 +55,17 @@ interface KbTurn {
   id: string;
   question: string;
   status: 'running' | 'done' | 'error' | 'restricted';
+  requestedDomain?: KbDomainCode;
+  resolvedDomain?: string;
+  domainLabel?: string;
+  routeMode?: string;
+  domainConfidence?: number | null;
+  routeReason?: string;
+  clarifyOptions?: KbDomainOption[];
+  switchOptions?: KbDomainOption[];
+  rejected?: boolean;
+  rejectReason?: string;
+  topScore?: number | null;
   enableWebSearch?: boolean;
   cached?: boolean;
   cacheNote?: string;
@@ -150,6 +162,7 @@ async function extractDroppedFiles(dt: DataTransfer): Promise<UploadFileEntry[]>
 }
 
 const RAG_PIPELINE_STEPS_LOCAL = [
+  '业务域路由',
   '确认问题产品',
   '切片搜索',
   '切片搜索(假设性文档)',
@@ -159,6 +172,7 @@ const RAG_PIPELINE_STEPS_LOCAL = [
 ];
 
 const RAG_PIPELINE_STEPS_WITH_MCP = [
+  '业务域路由',
   '确认问题产品',
   '切片搜索',
   '切片搜索(假设性文档)',
@@ -166,6 +180,20 @@ const RAG_PIPELINE_STEPS_WITH_MCP = [
   '倒排融合',
   '重排序',
   '生成答案',
+];
+
+const FALLBACK_DOMAINS: KbDomainInfo[] = [
+  { code: 'finance', name: '金融制度与财报', short_name: '金融制度', description: '上市银行财报、信贷风控与资管合规', accessible: true, group_count: 4, doc_count: 0, chunk_count: 0 },
+  { code: 'schedule', name: '研发调度组件', short_name: '研发调度', description: 'JCS-Schedule 分布式调度、分片广播与故障转移', accessible: false, group_count: 1, doc_count: 0, chunk_count: 0 },
+  { code: 'product', name: '产品使用手册', short_name: '产品手册', description: '越界问数平台操作指南与语义层配置', accessible: true, group_count: 1, doc_count: 0, chunk_count: 0 },
+  { code: 'hr', name: '员工手册与行政', short_name: '员工手册', description: '考勤、年假病假与差旅报销标准', accessible: true, group_count: 1, doc_count: 0, chunk_count: 0 },
+];
+
+const DOMAIN_OPTIONS = [
+  { value: 'finance', label: '金融制度与财报 (finance)' },
+  { value: 'schedule', label: '研发调度组件 (schedule)' },
+  { value: 'product', label: '产品使用手册 (product)' },
+  { value: 'hr', label: '员工手册与行政 (hr)' },
 ];
 
 const INGEST_PIPELINE_STEPS = [
@@ -261,6 +289,7 @@ function renderMarkdownBlocks(text: string) {
 export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Props) {
   const isAdmin = mode === 'live' && account.role === 'admin';
   const [subTab, setSubTab] = useState<'qa' | 'graph' | 'groups' | 'units' | 'import'>('qa');
+  const [activeDomain, setActiveDomain] = useState<KbDomainCode>('auto');
   const [overview, setOverview] = useState<KbOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
 
@@ -277,6 +306,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [targetGroupId, setTargetGroupId] = useState<number | ''>('');
+  const [uploadModuleName, setUploadModuleName] = useState('');
   const [mdFilename, setMdFilename] = useState('商业银行信贷风控与不良资产五级分类手册.md');
   const [mdContent, setMdContent] = useState('');
   const [liveTasks, setLiveTasks] = useState<LiveBatchTask[]>([]);
@@ -285,12 +315,18 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const importAbortsRef = useRef<AbortController[]>([]);
+  const ragAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => { ragAbortRef.current?.abort(); };
+  }, []);
 
   // Knowledge Group CRUD state
   const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<number | null>(null);
   const [gName, setGName] = useState('');
   const [gDesc, setGDesc] = useState('');
+  const [gDomain, setGDomain] = useState<string>('finance');
   const [gOwner, setGOwner] = useState('trial_readonly');
   const [gVis, setGVis] = useState('public');
   const [gDefault, setGDefault] = useState(false);
@@ -343,20 +379,51 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     };
   }, []);
 
+  const domains = useMemo(() => overview?.domains ?? FALLBACK_DOMAINS, [overview?.domains]);
+
+  const activeDomainMeta = useMemo(() => {
+    if (activeDomain === 'auto') {
+      return { code: 'auto' as const, name: '全部自动路由', short_name: '全部域', description: '根据问题意图自动匹配最佳业务域（低置信度自动澄清）', accessible: true };
+    }
+    return domains.find((d) => d.code === activeDomain) ?? domains[0];
+  }, [activeDomain, domains]);
+
+  const filteredGroups = useMemo(() => {
+    const list = overview?.groups ?? [];
+    if (activeDomain === 'auto') return list;
+    return list.filter((g) => (g.domain_code || 'finance') === activeDomain);
+  }, [overview?.groups, activeDomain]);
+
   const filteredUnits = useMemo(() => {
     const list = overview?.units ?? [];
     const q = unitSearch.trim().toLowerCase();
     return list.filter((u) => {
+      if (activeDomain !== 'auto' && (u.domain_code || 'finance') !== activeDomain) return false;
       if (unitGroupFilter !== 'all' && u.group_id !== unitGroupFilter) return false;
       if (!q) return true;
       return (
         u.unit_name.toLowerCase().includes(q) ||
         u.original_file_name.toLowerCase().includes(q) ||
         (u.group_name || '').toLowerCase().includes(q) ||
+        (u.domain_label || '').toLowerCase().includes(q) ||
         (u.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [overview?.units, unitGroupFilter, unitSearch]);
+  }, [overview?.units, activeDomain, unitGroupFilter, unitSearch]);
+
+  const selectDomain = useCallback(
+    (code: KbDomainCode) => {
+      setActiveDomain(code);
+      setUnitGroupFilter('all');
+      if (code !== 'auto') {
+        const matchGroup = (overview?.groups ?? []).find((g) => (g.domain_code || 'finance') === code);
+        if (matchGroup) setTargetGroupId(matchGroup.id);
+      } else {
+        setTargetGroupId('');
+      }
+    },
+    [overview?.groups],
+  );
 
   const appendSseLog = useCallback((line: SseLogLine) => {
     setSseLogs((prev) => {
@@ -435,12 +502,14 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
       let okCount = 0;
       let failCount = initialTasks.length - runnable.length;
 
-      await Promise.allSettled(
-        runnable.map(async (item) => {
+      const MAX_CONCURRENCY = 3;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < runnable.length) {
+          const item = runnable[cursor++];
           const ctrl = new AbortController();
           importAbortsRef.current.push(ctrl);
           const prefix = initialTasks.length > 1 ? `[${item.filename}] ` : '';
-
           try {
             const finalRes = await kbImportStream(
               item.task_id,
@@ -479,12 +548,8 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
               },
               ctrl.signal,
             );
-            if (finalRes.status === 'completed') {
-              okCount += 1;
-              loadOverview();
-            } else {
-              failCount += 1;
-            }
+            if (finalRes.status === 'completed') okCount += 1;
+            else failCount += 1;
           } catch (err) {
             if ((err as Error).name !== 'AbortError') {
               failCount += 1;
@@ -500,10 +565,12 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                 text: `${prefix}⚠ SSE 流中断：${(err as Error).message}`,
                 tone: 'err',
               });
-              loadOverview();
             }
           }
-        }),
+        }
+      };
+      await Promise.allSettled(
+        Array.from({ length: Math.min(MAX_CONCURRENCY, runnable.length) }, () => runWorker()),
       );
 
       if (initialTasks.length === 1) {
@@ -525,7 +592,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
   const handleUploadEntries = async (entries: UploadFileEntry[]) => {
     if (!isAdmin) {
-      onToast('文档上传与 Milvus 向量入库仅向超级管理员（yuehan / hanyue）开放。', 'warn');
+      onToast('文档上传与 Milvus 向量入库仅向超级管理员开放。', 'warn');
       return;
     }
     if (!entries.length) return;
@@ -533,8 +600,9 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     const gid = targetGroupId ? Number(targetGroupId) : null;
     setUploading(true);
     try {
+      const domArg = activeDomain !== 'auto' ? activeDomain : null;
       if (entries.length === 1 && !entries[0].relPath.includes('/')) {
-        const res = await api.kbImportUpload(entries[0].file, gid);
+        const res = await api.kbImportUpload(entries[0].file, gid, domArg, uploadModuleName);
         onToast(res.message || `已提交「${res.filename}」进入 SSE 实时入库流水线`, 'ok');
         if (res.task_id) {
           startParallelImportSse([{ task_id: res.task_id, filename: res.filename }], {
@@ -545,7 +613,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
           });
         }
       } else {
-        const res = await api.kbImportFolder(entries, gid);
+        const res = await api.kbImportFolder(entries, gid, domArg, uploadModuleName);
         onToast(res.message || `已并行提交 ${res.submitted_count} 份文档进入 SSE 流水线`, res.ok ? 'ok' : 'err');
         if (res.tasks?.length) {
           startParallelImportSse(res.tasks, {
@@ -590,7 +658,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
   const handleMarkdownImport = async () => {
     if (!isAdmin) {
-      onToast('Markdown 知识库入库仅向超级管理员（yuehan / hanyue）开放。', 'warn');
+      onToast('Markdown 知识库入库仅向超级管理员开放。', 'warn');
       return;
     }
     if (!mdFilename.trim() || mdContent.trim().length < 10) {
@@ -599,7 +667,14 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     }
     setUploading(true);
     try {
-      const res = await api.kbImportMarkdown(mdFilename.trim(), mdContent, targetGroupId ? Number(targetGroupId) : null);
+      const domArg = activeDomain !== 'auto' ? activeDomain : null;
+      const res = await api.kbImportMarkdown(
+        mdFilename.trim(),
+        mdContent,
+        targetGroupId ? Number(targetGroupId) : null,
+        domArg,
+        uploadModuleName,
+      );
       onToast(res.message || `已提交「${res.filename}」进入 SSE 实时入库流水线`, 'ok');
       if (res.task_id) {
         startParallelImportSse([{ task_id: res.task_id, filename: res.filename }], {
@@ -618,7 +693,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
   const handleDeleteDocument = async (title: string) => {
     if (!isAdmin) {
-      onToast('删除文档仅向超级管理员 yuehan 开放。', 'warn');
+      onToast('删除文档仅向超级管理员开放。', 'warn');
       return;
     }
     setDeletingTitle(title);
@@ -639,6 +714,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     setEditingGroupId(null);
     setGName('');
     setGDesc('');
+    setGDomain(activeDomain === 'auto' ? 'finance' : activeDomain);
     setGOwner('wealth_trade');
     setGVis('public');
     setGDefault(false);
@@ -649,6 +725,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     setEditingGroupId(g.id);
     setGName(g.group_name);
     setGDesc(g.group_desc || '');
+    setGDomain(g.domain_code || 'finance');
     setGOwner(g.owner_group || 'trial_readonly');
     setGVis(g.visibility || 'public');
     setGDefault(g.is_default === 1);
@@ -665,6 +742,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
       const payload = {
         group_name: gName.trim(),
         group_desc: gDesc.trim(),
+        domain_code: gDomain,
         owner_group: gOwner,
         visibility: gVis,
         is_default: gDefault,
@@ -686,6 +764,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
   };
 
   const handleDeleteGroup = async (g: KbGroup) => {
+    if (!window.confirm(`确定删除知识组「${g.group_name}」吗？组下如有文档请先确认迁移或清理。`)) return;
     try {
       const res = await api.kbDeleteGroup(g.id);
       onToast(res.message || '已删除知识组', 'ok');
@@ -729,9 +808,13 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
     }
   };
 
-  const runRagQuery = async (rawQ?: string) => {
+  const runRagQuery = async (rawQ?: string, overrideDomain?: KbDomainCode) => {
     const q = (rawQ ?? queryText).trim();
     if (!q || asking) return;
+    const reqDomain = overrideDomain ?? activeDomain;
+    if (overrideDomain && overrideDomain !== activeDomain) {
+      setActiveDomain(overrideDomain);
+    }
     setSubTab('qa');
     if (!rawQ) setQueryText('');
 
@@ -744,34 +827,48 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
         id: turnId,
         question: q,
         status: 'running',
+        requestedDomain: reqDomain,
         enableWebSearch: isAdmin ? enableWebSearch : false,
         doneList: [],
-        runningList: [isAdmin ? '确认问题产品' : '检索 FAQ 极速缓存'],
+        runningList: [isAdmin ? '业务域路由' : '检索 FAQ 极速缓存'],
         answer: '',
         citations: [],
       },
     ]);
     requestAnimationFrame(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
 
+    ragAbortRef.current?.abort();
+    const ragCtrl = new AbortController();
+    ragAbortRef.current = ragCtrl;
     try {
       const useMcp = isAdmin && enableWebSearch;
-      const result = await kbQueryStream(q, sessionId, {
-        enableWebSearch: useMcp,
-        onSubmitted: ({ session_id }) => setSessionId(session_id),
-        onProgress: (ev) => {
-          setTurns((prev) =>
-            prev.map((t) =>
-              t.id === turnId ? { ...t, doneList: ev.done_list, runningList: ev.running_list } : t,
-            ),
-          );
+      const result = await kbQueryStream(
+        q,
+        sessionId,
+        {
+          domain: reqDomain,
+          enableWebSearch: useMcp,
+          onSubmitted: ({ session_id }) => { if (!ragCtrl.signal.aborted) setSessionId(session_id); },
+          onProgress: (ev) => {
+            if (ragCtrl.signal.aborted) return;
+            setTurns((prev) =>
+              prev.map((t) =>
+                t.id === turnId ? { ...t, doneList: ev.done_list, runningList: ev.running_list } : t,
+              ),
+            );
+          },
+          onDelta: (delta) => {
+            if (ragCtrl.signal.aborted) return;
+            setTurns((prev) =>
+              prev.map((t) => (t.id === turnId ? { ...t, answer: t.answer + delta } : t)),
+            );
+          },
         },
-        onDelta: (delta) => {
-          setTurns((prev) =>
-            prev.map((t) => (t.id === turnId ? { ...t, answer: t.answer + delta } : t)),
-          );
-        },
-      });
+        ragCtrl.signal,
+      );
+      if (ragCtrl.signal.aborted) return;
       setSessionId(result.session_id);
+      const isShortCircuit = result.route_mode === 'clarify' || result.route_mode === 'rbac_denied';
       setTurns((prev) =>
         prev.map((t) =>
           t.id === turnId
@@ -780,7 +877,25 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                 status: result.error ? 'error' : 'done',
                 cached: !!result.cached,
                 cacheNote: result.note,
-                doneList: result.cached ? ['命中 FAQ 极速缓存（0 Token）'] : (useMcp ? RAG_PIPELINE_STEPS_WITH_MCP : RAG_PIPELINE_STEPS_LOCAL),
+                resolvedDomain: result.domain,
+                domainLabel: result.domain_label,
+                routeMode: result.route_mode,
+                domainConfidence: result.domain_confidence,
+                routeReason: result.route_reason,
+                clarifyOptions: result.clarify_options ?? [],
+                switchOptions: result.switch_options ?? [],
+                rejected: !!result.rejected,
+                rejectReason: result.reject_reason,
+                topScore: result.top_score,
+                doneList: result.cached
+                  ? ['命中 FAQ 极速缓存（0 Token）']
+                  : isShortCircuit
+                    ? ['业务域路由', '生成答案']
+                    : t.doneList.length > 0
+                      ? Array.from(new Set([...t.doneList, '生成答案']))
+                      : useMcp
+                        ? RAG_PIPELINE_STEPS_WITH_MCP
+                        : RAG_PIPELINE_STEPS_LOCAL,
                 runningList: [],
                 answer: result.answer || t.answer,
                 citations: result.citations || [],
@@ -795,14 +910,21 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
       }
       requestAnimationFrame(() => chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' }));
     } catch (err) {
+      if ((err as Error).name === 'AbortError' || ragCtrl.signal.aborted) return;
       const status = (err as { status?: number }).status;
       const msg = (err as Error).message || '知识库检索失败';
+      const isRbac = status === 403 && msg.includes('无权访问');
+      const accessibleOpts: KbDomainOption[] = domains
+        .filter((d) => d.accessible)
+        .map((d) => ({ code: d.code, name: d.name, short_name: d.short_name }));
       setTurns((prev) =>
         prev.map((t) =>
           t.id === turnId
             ? {
                 ...t,
                 status: status === 403 ? 'restricted' : 'error',
+                routeMode: isRbac ? 'rbac_denied' : undefined,
+                switchOptions: isRbac ? accessibleOpts : undefined,
                 runningList: [],
                 error: msg,
                 elapsedMs: Date.now() - startedAt,
@@ -811,11 +933,16 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
         ),
       );
     } finally {
-      setAsking(false);
+      if (ragAbortRef.current === ragCtrl) { ragAbortRef.current = null; setAsking(false); }
     }
   };
 
-  const quickFaqs = overview?.faqs ?? [];
+  const quickFaqs = useMemo(() => {
+    const all = overview?.faqs ?? [];
+    if (activeDomain === 'auto') return all;
+    const matched = all.filter((f) => (f.domain || 'finance') === activeDomain);
+    return matched.length > 0 ? matched : all;
+  }, [overview?.faqs, activeDomain]);
 
   return (
     <div className="adm-page kb-page">
@@ -828,7 +955,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
             </div>
             <div>
               <div className="kb-title-row">
-                <h2>金融智库 · 金融文档知识库与 RAG 引擎</h2>
+                <h2>多域智库 · 企业级多域 RAG 知识库与治理引擎</h2>
                 <span className={`kb-status-pill ${overview?.online ? 'ok' : 'warn'}`}>
                   <span className="kb-dot" />
                   {loadingOverview ? '检测引擎中…' : overview?.online ? 'LangGraph + Milvus 在线' : '引擎离线'}
@@ -877,30 +1004,76 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
         </div>
 
         <div className="kb-kpi-row four">
-          <div className="kb-kpi">
+          <div className="kb-kpi ob-surface ob-surface--gold">
             <span>知识组 (Groups)</span>
-            <strong>{overview?.stats?.groups ?? 0}</strong>
+            <strong>
+              <CountUp key={`kbg-${overview?.stats?.groups ?? 0}`} value={overview?.stats?.groups ?? 0} />
+            </strong>
             <em>业务域隔离与权限绑定</em>
           </div>
-          <div className="kb-kpi">
+          <div className="kb-kpi ob-surface">
             <span>知识单元 (Units)</span>
-            <strong>{overview?.stats?.units ?? overview?.stats?.documents ?? 0}</strong>
+            <strong>
+              <CountUp
+                key={`kbu-${overview?.stats?.units ?? overview?.stats?.documents ?? 0}`}
+                value={overview?.stats?.units ?? overview?.stats?.documents ?? 0}
+              />
+            </strong>
             <em>已建档入库金融文档</em>
           </div>
-          <div className="kb-kpi">
+          <div className="kb-kpi ob-surface">
             <span>Milvus 向量切片 (Chunks)</span>
-            <strong>{overview?.stats?.chunks ?? 0}</strong>
+            <strong>
+              <CountUp key={`kbc-${overview?.stats?.chunks ?? 0}`} value={overview?.stats?.chunks ?? 0} />
+            </strong>
             <em>BGE 向量 + 实体双集合索引</em>
           </div>
-          <div className="kb-kpi">
+          <div className="kb-kpi ob-surface">
             <span>问答会话累计</span>
-            <strong>{overview?.stats?.sessions ?? 0}</strong>
+            <strong>
+              <CountUp key={`kbs-${overview?.stats?.sessions ?? 0}`} value={overview?.stats?.sessions ?? 0} />
+            </strong>
             <em>支持多轮上下文与原文溯源</em>
           </div>
         </div>
       </div>
 
-      {/* 4 Sub-navigation Tabs */}
+      {/* Multi-Domain Switcher Capsule Bar */}
+      <div className="kb-domain-bar" role="tablist" aria-label="知识域切换">
+        <span className="kb-domain-bar-label">知识域：</span>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeDomain === 'auto'}
+          className={`kb-domain-pill ${activeDomain === 'auto' ? 'active' : ''}`}
+          onClick={() => selectDomain('auto')}
+        >
+          <Sparkles size={13} />
+          <span>全部自动路由</span>
+          <em className="kb-domain-cnt num">{overview?.units?.length ?? 0}</em>
+        </button>
+        {domains.map((dom) => {
+          const isActive = activeDomain === dom.code;
+          const locked = !dom.accessible;
+          return (
+            <button
+              key={dom.code}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              title={locked ? `${dom.name}（受限权限域，当前账号无权访问）` : dom.description}
+              className={`kb-domain-pill ${isActive ? 'active' : ''} ${locked ? 'locked' : ''}`}
+              onClick={() => selectDomain(dom.code)}
+            >
+              {locked && <Lock size={11} />}
+              <span>{dom.short_name}</span>
+              <em className="kb-domain-cnt num">{dom.doc_count}</em>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 5 Sub-navigation Tabs */}
       <div className="kb-tabs">
         <button type="button" className={`kb-tab ${subTab === 'qa' ? 'on' : ''}`} onClick={() => setSubTab('qa')}>
           <Search size={14} /> 知识库问答（{isAdmin ? 'RAG 实时检索' : 'FAQ 极速看'}）
@@ -943,7 +1116,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
             <div className="kb-qa-bar-right">
               {!isAdmin && (
                 <button type="button" className="adm-btn primary sm" onClick={onSwitchLogin}>
-                  <KeyRound size={12} /> 登录 yuehan 解锁大模型
+                  <KeyRound size={12} /> 登录管理员解锁大模型
                 </button>
               )}
               {turns.length > 0 && (
@@ -951,6 +1124,9 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                   type="button"
                   className="adm-btn ghost sm"
                   onClick={() => {
+                    ragAbortRef.current?.abort();
+                    ragAbortRef.current = null;
+                    setAsking(false);
                     setTurns([]);
                     setSessionId(null);
                   }}
@@ -967,14 +1143,14 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
               <p>
                 {isAdmin
                   ? '默认走 BGE 向量 + HyDE 双路本地检索（6 步极速推理，不走公网）；点击下方「MCP 联网」开关即可按需扩展为三路并行召回（+ 实时联网搜索）。'
-                  : '为保护大模型 Token 成本，访客与普通试用账号可直接点击以下高频金融 FAQ 极速查看结果；自由调用大模型仅向管理员 yuehan 开放。'}
+                  : '为保护大模型 Token 成本，访客与普通试用账号可直接点击以下高频金融 FAQ 极速查看结果；自由调用大模型仅向管理员开放。'}
               </p>
               <div className="kb-sample-grid">
                 {quickFaqs.map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    className="kb-sample-card"
+                    className="kb-sample-card ob-surface ob-report-card"
                     onClick={() => runRagQuery(item.question)}
                     disabled={asking}
                   >
@@ -1002,9 +1178,28 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                       <div className="kb-restrict-card">
                         <div className="kb-restrict-head">
                           <ShieldAlert size={16} />
-                          <strong>大模型调用已拦截 · 算力与权限保护</strong>
+                          <strong>
+                            {turn.routeMode === 'rbac_denied'
+                              ? 'RBAC 知识域权限拦截 · 服务端强制隔离'
+                              : '大模型调用已拦截 · 算力与权限保护'}
+                          </strong>
                         </div>
                         <p>{turn.error}</p>
+                        {turn.switchOptions && turn.switchOptions.length > 0 && (
+                          <div className="kb-action-chips">
+                            <span className="kb-action-label">切换到已授权知识域：</span>
+                            {turn.switchOptions.map((opt) => (
+                              <button
+                                key={opt.code}
+                                type="button"
+                                className="kb-action-chip"
+                                onClick={() => selectDomain(opt.code)}
+                              >
+                                <Layers size={12} /> {opt.short_name || opt.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className="kb-restrict-pills">
                           {quickFaqs.map((f) => (
                             <button
@@ -1019,20 +1214,20 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                         </div>
                         <div className="kb-restrict-actions">
                           <button type="button" className="adm-btn primary sm" onClick={onSwitchLogin}>
-                            <KeyRound size={13} /> 切换管理员 yuehan 解锁实时大模型
+                            <KeyRound size={13} /> 切换管理员解锁实时大模型
                           </button>
                         </div>
                       </div>
                     ) : (
                       <>
                         {turn.cached ? (
-                          <div className="kb-cache-strip">
-                            <Zap size={13} />
+                          <div className="kb-cache-strip ob-cache-strip">
+                            <Zap size={13} className="ob-cache-bolt" />
                             <span>{turn.cacheNote || '命中金融智库 FAQ 极速缓存（0 Token 消耗）'}</span>
-                            {turn.elapsedMs != null && <em className="kb-elapsed">{turn.elapsedMs}ms</em>}
+                            {turn.elapsedMs != null && <em className="kb-elapsed num">{turn.elapsedMs}ms</em>}
                           </div>
                         ) : (
-                          <div className="kb-pipe-box">
+                          <div className="kb-pipe-box ob-pipe-box">
                             <div className="kb-pipe-head">
                               <div className="kb-pipe-head-left">
                                 <span>
@@ -1061,28 +1256,62 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                                     </>
                                   )}
                                 </span>
+                                {turn.routeMode && (
+                                  <span
+                                    className={`kb-route-badge ${
+                                      turn.routeMode === 'rbac_denied'
+                                        ? 'rbac'
+                                        : turn.routeMode === 'clarify'
+                                          ? 'clarify'
+                                          : turn.rejected
+                                            ? 'rejected'
+                                            : turn.routeMode === 'explicit'
+                                              ? 'explicit'
+                                              : 'auto'
+                                    }`}
+                                    title={turn.routeReason || ''}
+                                  >
+                                    {turn.routeMode === 'rbac_denied'
+                                      ? 'RBAC 权限拦截'
+                                      : turn.routeMode === 'clarify'
+                                        ? '低置信度澄清'
+                                        : turn.rejected
+                                          ? `低分拒答${typeof turn.topScore === 'number' ? ` (${turn.topScore.toFixed(2)})` : ''}`
+                                          : turn.routeMode === 'explicit'
+                                            ? `显式选域 · ${turn.domainLabel || turn.resolvedDomain || ''}`
+                                            : `自动路由 · ${turn.domainLabel || turn.resolvedDomain || ''}${
+                                                typeof turn.domainConfidence === 'number'
+                                                  ? ` ${Math.round(turn.domainConfidence * 100)}%`
+                                                  : ''
+                                              }`}
+                                  </span>
+                                )}
                               </div>
                               {turn.elapsedMs != null && (
-                                <em className="kb-elapsed">{(turn.elapsedMs / 1000).toFixed(2)}s</em>
+                                <em className="kb-elapsed num">{(turn.elapsedMs / 1000).toFixed(2)}s</em>
                               )}
                             </div>
-                            <div className="kb-pipe-steps">
-                              {(turn.enableWebSearch ? RAG_PIPELINE_STEPS_WITH_MCP : RAG_PIPELINE_STEPS_LOCAL).map((step) => {
+                            <div className="kb-pipe-steps ob-pipe-flow">
+                              {(turn.enableWebSearch ? RAG_PIPELINE_STEPS_WITH_MCP : RAG_PIPELINE_STEPS_LOCAL).map((step, sIdx, arr) => {
                                 const isDone = turn.doneList.includes(step);
                                 const isRun = turn.runningList.includes(step);
                                 return (
-                                  <span
-                                    key={step}
-                                    className={`kb-pipe-step ${isDone ? 'done' : isRun ? 'running' : ''}`}
-                                  >
-                                    {isDone ? (
-                                      <CheckCircle2 size={11} />
-                                    ) : isRun ? (
-                                      <Loader2 size={11} className="spin" />
-                                    ) : (
-                                      <span className="kb-step-dot" />
+                                  <span key={step} className="kb-pipe-node-wrap">
+                                    <span
+                                      className={`kb-pipe-step ${isDone ? 'done' : isRun ? 'running' : ''}`}
+                                    >
+                                      {isDone ? (
+                                        <CheckCircle2 size={11} />
+                                      ) : isRun ? (
+                                        <Loader2 size={11} className="spin" />
+                                      ) : (
+                                        <span className="kb-step-dot" />
+                                      )}
+                                      {step}
+                                    </span>
+                                    {sIdx < arr.length - 1 && (
+                                      <span className={`kb-pipe-conn ${isDone ? 'lit' : isRun ? 'flowing' : ''}`} aria-hidden="true" />
                                     )}
-                                    {step}
                                   </span>
                                 );
                               })}
@@ -1097,6 +1326,40 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                             <div className="kb-ans-waiting">正在融合多路检索切片并生成金融专业回答…</div>
                           ) : (
                             <div className="kb-ans-err">{turn.error || '未能生成有效回答，请重试。'}</div>
+                          )}
+
+                          {turn.clarifyOptions && turn.clarifyOptions.length > 0 && (
+                            <div className="kb-action-chips clarify">
+                              <span className="kb-action-label">请点击目标知识域继续精准检索：</span>
+                              {turn.clarifyOptions.map((opt) => (
+                                <button
+                                  key={opt.code}
+                                  type="button"
+                                  className="kb-action-chip primary"
+                                  disabled={asking}
+                                  onClick={() => runRagQuery(turn.question, opt.code)}
+                                >
+                                  <Sparkles size={12} /> {opt.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {turn.switchOptions && turn.switchOptions.length > 0 && (
+                            <div className="kb-action-chips switch">
+                              <span className="kb-action-label">当前域未命中高相关资料，一键切换其他知识域重检：</span>
+                              {turn.switchOptions.map((opt) => (
+                                <button
+                                  key={opt.code}
+                                  type="button"
+                                  className="kb-action-chip"
+                                  disabled={asking}
+                                  onClick={() => runRagQuery(turn.question, opt.code)}
+                                >
+                                  <ArrowUpRight size={12} /> 切至「{opt.short_name || opt.name}」重检
+                                </button>
+                              ))}
+                            </div>
                           )}
 
                           {turn.citations.length > 0 && (
@@ -1114,21 +1377,24 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                                 {citesOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                               </button>
 
-                              {citesOpen && (
+                                {citesOpen && (
                                 <div className="kb-cites-list">
                                   {turn.citations.map((c) => {
                                     const numScore = typeof c.score === 'number' ? c.score : Number(c.score);
+                                    const confidencePct = Number.isFinite(numScore)
+                                      ? Math.max(8, Math.min(100, Math.round((numScore > 1 ? numScore : numScore * 100))))
+                                      : 78;
                                     const isWeb = c.category === '网络资料' || Boolean(c.url);
                                     return (
-                                      <div key={`${c.index}-${c.title}`} className="kb-cite-item">
+                                      <div key={`${c.index}-${c.title}`} className="kb-cite-item ob-cite-item">
                                         <div className="kb-cite-head">
                                           <span className="kb-cite-idx">资料 {c.index}</span>
-                                          {c.url ? (
+                                          {safeHttpUrl(c.url) ? (
                                             <a
-                                              href={c.url}
+                                              href={safeHttpUrl(c.url)!}
                                               target="_blank"
                                               rel="noopener noreferrer"
-                                              style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline' }}
+                                              style={{ color: 'var(--ws-accent)', fontWeight: 600, textDecoration: 'underline' }}
                                             >
                                               {c.title}
                                             </a>
@@ -1149,11 +1415,17 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                                           >
                                             {isWeb ? 'MCP 联网资料' : c.category}
                                           </span>
-                                          <span className="kb-cite-score">
+                                          <span className="kb-cite-score num">
                                             {Number.isFinite(numScore)
-                                              ? `相关度 ${(numScore * 100).toFixed(0)}%`
+                                              ? `置信度 ${confidencePct}%`
                                               : '融合召回'}
                                           </span>
+                                        </div>
+                                        <div className="kb-cite-meter" aria-hidden="true">
+                                          <div
+                                            className={`kb-cite-meter-fill ${confidencePct >= 82 ? 'high' : ''}`}
+                                            style={{ width: `${confidencePct}%` }}
+                                          />
                                         </div>
                                         <p>{c.excerpt}</p>
                                       </div>
@@ -1207,11 +1479,11 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                   ? enableWebSearch
                     ? '已开启 MCP 联网搜索（三路检索：向量 + HyDE + MCP 联网），点击关闭切回双路本地极速检索'
                     : '默认关闭（双路检索：向量 + HyDE，响应更快），点击开启 MCP 实时联网三路检索'
-                  : 'MCP 联网三路检索仅向管理员 yuehan 开放'
+                  : 'MCP 联网三路检索仅向管理员开放'
               }
               onClick={() => {
                 if (!isAdmin) {
-                  onToast('MCP 联网搜索仅向管理员 yuehan 开放，当前只读模式支持热门 FAQ 0 Token 秒看。', 'warn');
+                  onToast('MCP 联网搜索仅向管理员开放，当前只读模式支持热门 FAQ 0 Token 秒看。', 'warn');
                   return;
                 }
                 const next = !enableWebSearch;
@@ -1251,7 +1523,13 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
       {/* ==================== TAB KG: FINANCIAL KNOWLEDGE GRAPH ==================== */}
       {subTab === 'graph' && (
-        <KbKnowledgeGraph isAdmin={isAdmin} onToast={onToast} onAskRag={(q) => runRagQuery(q)} />
+        <KbKnowledgeGraph
+          isAdmin={isAdmin}
+          activeDomain={activeDomain}
+          domainLabel={activeDomainMeta.name}
+          onToast={onToast}
+          onAskRag={(q) => runRagQuery(q)}
+        />
       )}
 
       {/* ==================== TAB 2: KNOWLEDGE GROUPS (KMP) ==================== */}
@@ -1294,6 +1572,16 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                     />
                   </label>
                   <label className="kb-field-label">
+                    <span>所属知识域 (Milvus 分区)</span>
+                    <select className="adm-input" value={gDomain} onChange={(e) => setGDomain(e.target.value)}>
+                      {DOMAIN_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="kb-field-label">
                     <span>归属 RBAC 权限组</span>
                     <select className="adm-input" value={gOwner} onChange={(e) => setGOwner(e.target.value)}>
                       {OWNER_GROUP_OPTIONS.map((o) => (
@@ -1334,14 +1622,15 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
             )}
 
             <div className="kb-group-grid">
-              {(overview?.groups ?? []).map((g) => (
-                <div key={g.id} className={`kb-group-card ${g.is_default ? 'is-def' : ''}`}>
+              {filteredGroups.map((g) => (
+                <div key={g.id} className={`kb-group-card ob-surface ob-report-card ${g.is_default ? 'is-def ob-surface--gold' : ''}`}>
                   <div className="kb-group-top">
                     <div className="kb-group-title">
                       <FolderKanban size={16} />
                       <strong>{g.group_name}</strong>
                     </div>
                     <div className="kb-group-badges">
+                      {g.domain_label && <span className="kb-domain-tag">{g.domain_label}</span>}
                       {g.is_default === 1 && <span className="kb-badge-def">默认组</span>}
                       <span className={`kb-badge-vis ${g.visibility}`}>
                         {g.visibility === 'restricted' ? '受限' : '公开'}
@@ -1401,7 +1690,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
               <div>
                 <h3>知识单元管理（Knowledge Units）</h3>
                 <p>
-                  与 Milvus 向量库实时双向同步的文档资产台账；管理员 <strong>yuehan</strong> 可随时编辑单元归属或一键彻底删除文档（同步清除 Milvus 向量切片）。
+                  与 Milvus 向量库实时双向同步的文档资产台账；管理员可随时编辑单元归属或一键彻底删除文档（同步清除 Milvus 向量切片）。
                 </p>
               </div>
               {isAdmin && (
@@ -1475,7 +1764,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                   </label>
                 </div>
                 <div className="kb-md-actions">
-                  <span className="kb-char-hint">SHA-256：{editingUnit.file_sha256.slice(0, 16)}…（建档后只读）</span>
+                  <span className="kb-char-hint">SHA-256：{(editingUnit.file_sha256 || '—').slice(0, 16)}…（建档后只读）</span>
                   <button type="button" className="adm-btn primary sm" onClick={saveEditUnit} disabled={savingUnit}>
                     <Save size={13} /> {savingUnit ? '保存中…' : '保存变更'}
                   </button>
@@ -1524,12 +1813,15 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                             </div>
                           </td>
                           <td>
-                            <span className="kb-group-pill">{u.group_name || '默认金融知识组'}</span>
+                            <div className="kb-unit-cell">
+                              <span className="kb-group-pill">{u.group_name || '默认金融知识组'}</span>
+                              {u.domain_label && <span className="kb-domain-tag sm">{u.domain_label}</span>}
+                            </div>
                           </td>
                           <td>
                             <div className="kb-type-cell">
                               <span className="kb-doc-ext">{(u.file_type || 'doc').toUpperCase()}</span>
-                              <code title={u.file_sha256}>{u.file_sha256.slice(0, 10)}…</code>
+                              <code title={u.file_sha256 || ''}>{u.file_sha256 ? `${u.file_sha256.slice(0, 10)}…` : '—'}</code>
                             </div>
                           </td>
                           <td>
@@ -1619,10 +1911,10 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
               <div className="kb-lock-banner-left">
                 <Lock size={18} />
                 <div>
-                  <strong>文档上传与 Milvus 向量入库仅向超级管理员 yuehan 开放</strong>
+                  <strong>文档上传与 Milvus 向量入库仅向超级管理员开放</strong>
                   <p>
                     当前处于{mode === 'demo' ? '游客只读试用' : '普通试用账号'}状态，可浏览入库链路与历史记录；登录{' '}
-                    <code>yuehan</code> 后即可上传 <code>.md</code> / <code>.pdf</code> 并观看 SSE 实时向量入库流水线。
+                    管理员账号后即可上传 <code>.md</code> / <code>.pdf</code> 并观看 SSE 实时向量入库流水线。
                   </p>
                 </div>
               </div>
@@ -1641,19 +1933,36 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                 <span>导入完成后的知识单元将自动建档至选定知识组（选“智能匹配”则按业务关键词自动归类）</span>
               </div>
             </div>
-            <select
-              className="adm-input kb-filter-select"
-              value={targetGroupId}
-              disabled={!isAdmin}
-              onChange={(e) => setTargetGroupId(e.target.value ? Number(e.target.value) : '')}
-            >
-              <option value="">智能自动匹配知识组</option>
-              {(overview?.groups ?? []).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.group_name}
-                </option>
-              ))}
-            </select>
+            <div className="kb-target-controls">
+              <select
+                className="adm-input kb-filter-select"
+                value={targetGroupId}
+                disabled={!isAdmin}
+                onChange={(e) => {
+                  const v = e.target.value ? Number(e.target.value) : '';
+                  setTargetGroupId(v);
+                  if (v) {
+                    const hit = (overview?.groups ?? []).find((x) => x.id === v);
+                    if (hit?.domain_code) setActiveDomain(hit.domain_code as KbDomainCode);
+                  }
+                }}
+              >
+                <option value="">智能自动匹配知识组（当前域：{activeDomainMeta.short_name}）</option>
+                {(overview?.groups ?? []).map((g) => (
+                  <option key={g.id} value={g.id}>
+                    [{g.domain_label || g.domain_code || '金融制度'}] {g.group_name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="adm-input kb-module-input"
+                value={uploadModuleName}
+                disabled={!isAdmin}
+                onChange={(e) => setUploadModuleName(e.target.value)}
+                placeholder="可选：模块标签（如 JCS-Schedule / 差旅制度）"
+              />
+            </div>
           </div>
 
           <div className="kb-import-grid">
@@ -1666,7 +1975,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
               </div>
 
               <div
-                className={`kb-dropzone ${dragOver ? 'over' : ''} ${!isAdmin ? 'disabled' : ''}`}
+                className={`kb-dropzone ob-dropzone ${dragOver ? 'over' : ''} ${!isAdmin ? 'disabled' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
                   if (isAdmin) setDragOver(true);
@@ -1675,12 +1984,18 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                 onDrop={onDrop}
                 onClick={() => {
                   if (!isAdmin) {
-                    onToast('仅超级管理员（yuehan / hanyue）可上传文档入库。', 'warn');
+                    onToast('仅超级管理员可上传文档入库。', 'warn');
                     return;
                   }
                   fileInputRef.current?.click();
                 }}
               >
+                {dragOver && (
+                  <span className="kb-drop-ripple" aria-hidden="true">
+                    <i />
+                    <i />
+                  </span>
+                )}
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1748,11 +2063,17 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                     onClick={() => {
                       setMdFilename(tpl.filename);
                       setMdContent(tpl.content);
-                      onToast(`已加载样本「${tpl.filename}」，点击下方按钮即可 SSE 实时入库`, 'ok');
+                      const dcode = (tpl.domain_code || 'finance') as KbDomainCode;
+                      setActiveDomain(dcode);
+                      const matchG =
+                        (overview?.groups ?? []).find((g) => g.group_name === tpl.category) ??
+                        (overview?.groups ?? []).find((g) => (g.domain_code || 'finance') === dcode);
+                      if (matchG) setTargetGroupId(matchG.id);
+                      onToast(`已加载 [${tpl.category}] 样本「${tpl.filename}」，点击下方按钮即可写入对应域分区`, 'ok');
                     }}
                   >
                     <FileCode2 size={13} />
-                    <span>加载样本：{tpl.title}</span>
+                    <span>[{tpl.category}] {tpl.title}</span>
                   </button>
                 ))}
               </div>

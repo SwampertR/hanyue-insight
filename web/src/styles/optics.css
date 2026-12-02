@@ -1,0 +1,351 @@
+/* ============================================================================
+ * Obsidian Quant Observatory · Optical Materials & Primitives Styles
+ * VisionOS Liquid Glass Surfaces, Micro-Grain, Coordinate Matrix, Aura
+ * ============================================================================ */
+
+/* ---- Optical Liquid Glass Surface (.ob-surface) ---- */
+.ob-surface {
+  position: relative;
+  background: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  border-radius: var(--r-lg);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--ob-surface-shadow);
+}
+
+/* 顶部 1px 镜面高光描边 */
+.ob-surface::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--ob-specular), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 鼠标跟随聚光 1px 边框（mask-composite 仅露出边框环形） */
+.ob-surface::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, -20%),
+    var(--ob-spotlight),
+    transparent 60%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.28s var(--ease-out);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ob-surface:hover::after,
+.ob-surface:focus-within::after {
+  opacity: 1;
+}
+
+/* 香槟金镜面高光变体 */
+.ob-surface--gold {
+  border-color: rgba(245, 183, 79, 0.22);
+}
+
+.ob-surface--gold::before {
+  background: linear-gradient(90deg, transparent, rgba(245, 183, 79, 0.45), transparent);
+}
+
+.ob-surface--gold::after {
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, -20%),
+    var(--ob-spotlight-gold),
+    transparent 60%
+  );
+}
+
+:root:not([data-theme='dark']) .ob-surface--gold {
+  border-color: rgba(183, 121, 31, 0.22);
+}
+
+:root:not([data-theme='dark']) .ob-surface--gold::before {
+  background: linear-gradient(90deg, transparent, rgba(183, 121, 31, 0.36), transparent);
+}
+
+/* ---- Diagonal Specular Sweep (.ob-scan) ---- */
+.ob-scan-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ob-scan-layer::before {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 48%;
+  height: 140%;
+  background: linear-gradient(
+    105deg,
+    transparent 15%,
+    var(--ob-scan-tint) 50%,
+    transparent 85%
+  );
+  transform: translate3d(-150%, 0, 0);
+  opacity: 0;
+  transition:
+    transform 0.72s var(--ease-out),
+    opacity 0.25s ease;
+}
+
+.ob-scan:hover > .ob-scan-layer::before,
+.ob-scan:focus-visible > .ob-scan-layer::before {
+  transform: translate3d(290%, 0, 0);
+  opacity: 1;
+}
+
+/* 兼容纯 CSS 类名 .ob-scan（未包含 .ob-scan-layer 子节点时） */
+.ob-scan:not(.ob-surface) {
+  position: relative;
+  overflow: hidden;
+}
+
+.ob-scan:not(.ob-surface)::before {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 48%;
+  height: 140%;
+  background: linear-gradient(
+    105deg,
+    transparent 15%,
+    var(--ob-scan-tint) 50%,
+    transparent 85%
+  );
+  transform: translate3d(-150%, 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition:
+    transform 0.72s var(--ease-out),
+    opacity 0.25s ease;
+}
+
+.ob-scan:not(.ob-surface):hover::before,
+.ob-scan:not(.ob-surface):focus-visible::before {
+  transform: translate3d(290%, 0, 0);
+  opacity: 1;
+}
+
+/* ---- Film Micro-Grain Overlay (.ob-grain) ---- */
+.ob-grain {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: var(--ob-grain-opacity, 0.035);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 200px 200px;
+}
+
+/* ---- Coordinate Dot Matrix (.ob-matrix) ---- */
+.ob-matrix {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(var(--ob-matrix-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 82% 72% at 50% 42%, #000 32%, transparent 100%);
+  mask-image: radial-gradient(ellipse 82% 72% at 50% 42%, #000 32%, transparent 100%);
+}
+
+/* ---- Tabular Financial Numerals ---- */
+.num,
+.kpi-val,
+.kpi-delta,
+.tel-v,
+.hud-coord,
+td.num,
+th.num,
+.trace-summary b,
+.sb-badge,
+.adm-kpi-val strong,
+.kb-kpi strong,
+.ob-cipher {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Sparkline Primitive ---- */
+.ob-spark {
+  display: block;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.ob-spark-line.is-animated {
+  stroke-dashoffset: var(--spark-len, 120);
+  animation: ob-spark-draw 700ms var(--ease-out) forwards;
+}
+
+.ob-spark-area.is-animated {
+  opacity: 0;
+  animation: ob-spark-fade 700ms var(--ease-out) forwards;
+}
+
+@keyframes ob-spark-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ob-spark-fade {
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---- Ambient Top Aura (.ob-aura) ---- */
+.ob-aura {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 220px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.ob-aura-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 600ms var(--ease-out);
+  will-change: opacity;
+}
+
+/* 背景特效不透明度严格 <= 0.12，保障正文与数字 WCAG AA 对比度 */
+.ob-aura-layer.is-active {
+  opacity: 0.12;
+}
+
+:root:not([data-theme='dark']) .ob-aura-layer.is-active {
+  opacity: 0.055;
+}
+
+.ob-aura-glow {
+  position: absolute;
+  inset: -24px 8% 0;
+  border-radius: 50%;
+  transform-origin: 50% 0%;
+  will-change: transform, opacity;
+}
+
+.ob-aura-glow--idle {
+  background: radial-gradient(
+    ellipse 68% 92% at 50% 0%,
+    var(--q-cyan) 0%,
+    var(--q-sky) 42%,
+    transparent 74%
+  );
+  animation: ob-aura-breathe 8s ease-in-out infinite alternate;
+}
+
+.ob-aura-glow--warn {
+  background: radial-gradient(
+    ellipse 64% 88% at 50% 0%,
+    var(--q-gold) 0%,
+    rgba(245, 183, 79, 0.42) 44%,
+    transparent 74%
+  );
+  animation: ob-aura-breathe 6s ease-in-out infinite alternate;
+}
+
+.ob-aura-beam {
+  position: absolute;
+  top: -30px;
+  left: 0;
+  width: 52%;
+  height: 200px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--q-sky) 36%,
+    var(--q-cyan) 56%,
+    transparent 100%
+  );
+  filter: blur(28px);
+  will-change: transform, opacity;
+  animation: ob-aura-stream 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ob-aura.is-paused .ob-aura-glow,
+.ob-aura.is-paused .ob-aura-beam {
+  animation-play-state: paused;
+}
+
+@keyframes ob-aura-breathe {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.96);
+    opacity: 0.68;
+  }
+  to {
+    transform: translate3d(0, 4px, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes ob-aura-stream {
+  0% {
+    transform: translate3d(-75%, 0, 0);
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(195%, 0, 0);
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-aura-glow,
+  .ob-aura-beam,
+  .ob-spark-line.is-animated,
+  .ob-spark-area.is-animated {
+    animation: none !important;
+  }
+
+  .ob-spark-line.is-animated {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .ob-spark-area.is-animated {
+    opacity: 1 !important;
+  }
+
+  .ob-scan-layer::before,
+  .ob-scan:not(.ob-surface)::before {
+    transition: none !important;
+  }
+}

@@ -48,7 +48,7 @@ export function MyRequestsView({ profile, onToast, onRefresh }: Props) {
         target_value: targetValue.trim(),
         reason: reason.trim() || '业务分析需要申请访问权限',
       });
-      onToast(res.message || '申请已提交，等待管理员 yuehan 审批', 'ok');
+      onToast(res.message || '申请已提交，等待管理员审批', 'ok');
       setReason('');
       onRefresh();
     } catch (err) {
@@ -64,7 +64,7 @@ export function MyRequestsView({ profile, onToast, onRefresh }: Props) {
         <div>
           <span className="adm-eyebrow">SELF-SERVICE ACCESS REQUEST</span>
           <h2>我的权限与审批进度</h2>
-          <p>新注册账号默认享有只读试用权限，可在线申请机构数据范围、业务权限组或单表权限，由超级管理员 <strong>yuehan</strong> 审批后即时生效。</p>
+          <p>新注册账号默认享有只读试用权限，可在线申请机构数据范围、业务权限组或单表权限，由系统管理员审批后即时生效。</p>
         </div>
       </div>
 
@@ -169,7 +169,7 @@ export function MyRequestsView({ profile, onToast, onRefresh }: Props) {
                   <td className="mono">{r.created_at.slice(5, 16)}</td>
                   <td>
                     <span className="adm-pill neutral">
-                      {r.target_type === 'table' ? '数据表' : r.target_type === 'group' ? '权限组' : '机构范围'}
+                      {r.target_type === 'table' ? '数据表' : r.target_type === 'group' ? '权限组' : r.target_type === 'role' ? '角色升级' : '机构范围'}
                     </span>
                   </td>
                   <td><code>{r.target_value}</code></td>
@@ -185,7 +185,7 @@ export function MyRequestsView({ profile, onToast, onRefresh }: Props) {
                       )}
                     </span>
                   </td>
-                  <td className="adm-note">{r.review_note || (r.status === 'pending' ? '等待管理员 yuehan 审批' : '—')}</td>
+                  <td className="adm-note">{r.review_note || (r.status === 'pending' ? '等待管理员审批' : '—')}</td>
                 </tr>
               ))}
               {(!profile || profile.my_requests.length === 0) && (

@@ -1,13 +1,18 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   Activity,
   AlertCircle,
   ArrowUpRight,
+  Check,
   CheckCircle2,
+  Command,
   Compass,
+  Cpu,
   KeyRound,
   Landmark,
   Lock,
+  Maximize2,
+  Minimize2,
   Moon,
   PanelLeftOpen,
   Percent,
@@ -16,7 +21,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminFaqFeedback } from '../admin/AdminFaqFeedback';
 import { AdminJobs } from '../admin/AdminJobs';
 import { AdminOverview } from '../admin/AdminOverview';
@@ -46,8 +51,13 @@ import type {
   ThemeName,
   Turn,
 } from '../types';
+import { AmbientAura, type AuraState } from '../ui/AmbientAura';
+import { OB_EASE, OB_SPRING, useDocumentVisible, useReducedMotionSafe } from '../ui/motion';
+import { Sparkline, type SparklineTone } from '../ui/Sparkline';
+import { SpotlightSurface } from '../ui/SpotlightSurface';
 import { AnswerCard } from './AnswerCard';
 import { CatalogView } from './CatalogView';
+import { CommandPalette } from './CommandPalette';
 import { Composer } from './Composer';
 import { KnowledgeHubView } from './KnowledgeHubView';
 import { MyRequestsView } from './MyRequestsView';
@@ -57,7 +67,86 @@ const SESSIONS_KEY = 'zg.sessions.v2';
 const FAVS_KEY = 'zg.favorites.v2';
 const THEME_KEY = 'zg.theme.v2';
 
+const WelcomeCore3D = lazy(() =>
+  import('../three/WelcomeCore3D').then((m) => ({ default: m.WelcomeCore3D })),
+);
+
 const THINK_STAGES = ['解析金融语义与口径', '匹配指标定义与机构权限', '编译并执行只读 SQL', '合成指标摘要与交互图表'];
+
+const NEURAL_STEPS = ['语义解析', '指标/权限校验', 'SQL 生成', '引擎执行', '研报合成'] as const;
+const VISUAL_STAGE_MAP = [0, 1, 3, 4] as const;
+
+const INSPIRE_SPARKS: { values: number[]; tone: SparklineTone; metric: string }[] = [
+  { values: [1.92, 1.88, 1.84, 1.81, 1.78, 1.70], tone: 'gold', metric: 'NPL 1.70% (-8bp)' },
+  { values: [5.72, 5.68, 5.64, 5.60, 5.57, 5.48], tone: 'cyan', metric: 'APR 5.48%' },
+  { values: [1.54, 1.59, 1.63, 1.66, 1.68, 1.79], tone: 'pos', metric: 'AUM +6.9%' },
+  { values: [8420, 8890, 9160, 9640, 10280, 11460], tone: 'cyan', metric: 'TXN +11.5%' },
+];
+
+function NeuralThinkingCard({
+  stage,
+  stageText,
+  startedAt,
+}: {
+  stage: number;
+  stageText?: string;
+  startedAt: number;
+}) {
+  const visible = useDocumentVisible();
+  const reducedMotion = useReducedMotionSafe();
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAt));
+
+  useEffect(() => {
+    if (!visible) return;
+    setElapsedMs(Math.max(0, Date.now() - startedAt));
+    const timer = window.setInterval(() => {
+      setElapsedMs(Math.max(0, Date.now() - startedAt));
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [startedAt, visible]);
+
+  const visualIdx = VISUAL_STAGE_MAP[Math.min(VISUAL_STAGE_MAP.length - 1, Math.max(0, stage))] ?? 0;
+  const elapsedLabel = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(2)}s` : `${elapsedMs}ms`;
+
+  return (
+    <div className="thinking-card ob-surface ob-neural-card" role="status" aria-live="polite">
+      <div className="thinking-head ob-neural-head">
+        <div className="ob-neural-title">
+          <span className="thinking-pulse" />
+          <Cpu size={14} className="ob-neural-cpu" />
+          <strong>{stageText || THINK_STAGES[stage]}</strong>
+        </div>
+        <span className="ob-neural-timer num" aria-label="实时推理耗时">
+          <i className="ob-timer-dot" />
+          {elapsedLabel}
+        </span>
+      </div>
+
+      <div className={`ob-neural-track ${reducedMotion ? 'is-reduced' : ''}`}>
+        {NEURAL_STEPS.map((label, idx) => {
+          const isDone = idx < visualIdx;
+          const isActive = idx === visualIdx;
+          const stateCls = isDone ? 'done' : isActive ? 'active' : 'pending';
+          return (
+            <div key={label} className={`ob-neural-step ${stateCls}`}>
+              <div className="ob-neural-node-row">
+                <span className="ob-neural-node">
+                  {isDone ? <Check size={11} strokeWidth={3} /> : <i />}
+                </span>
+                {idx < NEURAL_STEPS.length - 1 && (
+                  <span className={`ob-neural-beam ${idx < visualIdx ? 'is-lit' : idx === visualIdx ? 'is-flowing' : ''}`}>
+                    {idx <= visualIdx && <span className="ob-beam-pulse" aria-hidden="true" />}
+                  </span>
+                )}
+              </div>
+              <span className="ob-neural-label">{label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 interface ToastItem {
   id: string;
@@ -199,8 +288,11 @@ interface Props {
 }
 
 export function Workspace({ account, mode, onLogout }: Props) {
+  const reducedMotion = useReducedMotionSafe();
   const [theme, setTheme] = useState<ThemeName>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
   const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [tab, setTab] = useState<NavTab>('chat');
   const [domain, setDomain] = useState<Domain>(() => (mode === 'demo' ? 'demo' : 'live'));
 
@@ -230,22 +322,67 @@ export function Workspace({ account, mode, onLogout }: Props) {
   });
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const askAbortRef = useRef<AbortController | null>(null);
+  const toastTimersRef = useRef<number[]>([]);
 
   const isAdmin = mode === 'live' && account.role === 'admin';
 
   const pushToast = useCallback((msg: string, tone: 'ok' | 'warn' | 'err' = 'ok') => {
     const id = uid();
     setToasts((prev) => [...prev.slice(-3), { id, msg, tone }]);
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
+      toastTimersRef.current = toastTimersRef.current.filter((x) => x !== tid);
     }, 4200);
+    toastTimersRef.current.push(tid);
+  }, []);
+
+  useEffect(() => {
+    let wasDesktop = window.innerWidth >= 1024;
+    const onResize = () => {
+      const isDesktop = window.innerWidth >= 1024;
+      if (wasDesktop && !isDesktop) setSidebarOpen(false);
+      wasDesktop = isDesktop;
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      askAbortRef.current?.abort();
+      toastTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+      toastTimersRef.current = [];
+    };
   }, []);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeId) ?? sessions[0],
     [sessions, activeId],
   );
-  const busy = activeSession?.turns.some((t) => t.status === 'thinking') ?? false;
+  const busy = sessions.some((s) => s.turns.some((t) => t.status === 'thinking'));
+
+  const auraState: AuraState = useMemo(() => {
+    if (busy) return 'thinking';
+    const lastTurn = activeSession?.turns[activeSession.turns.length - 1];
+    if (
+      lastTurn &&
+      ((lastTurn.answer?.warnings && lastTurn.answer.warnings.length > 0) ||
+        lastTurn.errorKind === 'trial_restricted')
+    ) {
+      return 'warn';
+    }
+    return 'idle';
+  }, [busy, activeSession]);
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setSidebarOpen(false);
+      } else {
+        setSidebarOpen(typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -326,17 +463,26 @@ export function Workspace({ account, mode, onLogout }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        handleNewChat();
+        setCmdOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
 
-  const scrollToBottom = useCallback(() => {
+  const scrollToBottom = useCallback((alignToLastTurn = false) => {
     requestAnimationFrame(() => {
       const el = scrollRef.current;
-      if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      if (!el) return;
+      if (alignToLastTurn) {
+        const turns = el.querySelectorAll<HTMLElement>('.turn');
+        const last = turns[turns.length - 1];
+        if (last) {
+          el.scrollTo({ top: Math.max(0, last.offsetTop - 16), behavior: 'smooth' });
+          return;
+        }
+      }
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     });
   }, []);
 
@@ -356,6 +502,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
 
   const handleNewChat = () => {
     setTab('chat');
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     if (activeSession && activeSession.turns.length === 0) return;
     const next = createEmptySession();
     setSessions((prev) => [next, ...prev]);
@@ -364,16 +511,16 @@ export function Workspace({ account, mode, onLogout }: Props) {
   };
 
   const handleDeleteSession = (id: string) => {
-    setSessions((prev) => {
-      const rest = prev.filter((s) => s.id !== id);
-      if (!rest.length) {
-        const fresh = createEmptySession();
-        setActiveId(fresh.id);
-        return [fresh];
-      }
-      if (id === activeId) setActiveId(rest[0].id);
-      return rest;
-    });
+    if (id === activeId) askAbortRef.current?.abort();
+    const rest = sessions.filter((s) => s.id !== id);
+    if (!rest.length) {
+      const fresh = createEmptySession();
+      setSessions([fresh]);
+      setActiveId(fresh.id);
+      return;
+    }
+    setSessions(rest);
+    if (id === activeId) setActiveId(rest[0].id);
   };
 
   const runQuery = useCallback(
@@ -416,10 +563,10 @@ export function Workspace({ account, mode, onLogout }: Props) {
           const result = await api.demoTrend(opts.metric);
           const answer = adaptLive(result, question, { exportable: account.role !== 'viewer', catalog });
           updateTurn(sessionId, turnId, { status: 'done', stage: 3, answer });
-          scrollToBottom();
+          scrollToBottom(true);
         } catch (err) {
           const e = err as ApiError;
-          if (e.status === 401) onLogout();
+          if (e.status === 401) { onLogout(); return; }
           updateTurn(sessionId, turnId, { status: 'error', error: e.message || '模拟趋势加载失败。', errorKind: e.kind || 'error', retryable: true });
         }
         return;
@@ -427,15 +574,23 @@ export function Workspace({ account, mode, onLogout }: Props) {
 
       const useDemo = mode === 'demo' || domain === 'demo';
 
+      askAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      askAbortRef.current = ctrl;
+
       if (useDemo) {
         const demoHit = matchDemo(question);
-        await sleep(300);
+        await sleep(260);
+        if (ctrl.signal.aborted) return;
         updateTurn(sessionId, turnId, { stage: 1, stageText: THINK_STAGES[1] });
-        await sleep(340);
+        await sleep(300);
+        if (ctrl.signal.aborted) return;
         updateTurn(sessionId, turnId, { stage: 2, stageText: THINK_STAGES[2] });
-        await sleep(360);
+        await sleep(300);
+        if (ctrl.signal.aborted) return;
         updateTurn(sessionId, turnId, { stage: 3, stageText: THINK_STAGES[3] });
-        await sleep(220);
+        await sleep(200);
+        if (ctrl.signal.aborted) return;
 
         if (demoHit) {
           updateTurn(sessionId, turnId, { status: 'done', answer: demoHit.answer });
@@ -451,20 +606,26 @@ export function Workspace({ account, mode, onLogout }: Props) {
             },
           });
         }
-        scrollToBottom();
+        scrollToBottom(true);
         return;
       }
 
       // Live MySQL SSE query
       try {
-        const result = await askStream(question, (stage, message) => {
-          const idx = stage === 'received' ? 0 : stage === 'faq' || stage === 'model' ? 1 : 2;
-          updateTurn(sessionId, turnId, { stage: idx, stageText: message });
-        });
+        const result = await askStream(
+          question,
+          (stage, message) => {
+            const idx = stage === 'received' ? 0 : stage === 'faq' || stage === 'model' ? 1 : 2;
+            updateTurn(sessionId, turnId, { stage: idx, stageText: message });
+          },
+          ctrl.signal,
+        );
+        if (ctrl.signal.aborted) return;
         const answer = adaptLive(result, question, { exportable: account.role !== 'viewer', catalog });
         updateTurn(sessionId, turnId, { status: 'done', stage: 3, answer });
-        scrollToBottom();
+        scrollToBottom(true);
       } catch (err) {
+        if ((err as Error).name === 'AbortError' || ctrl.signal.aborted) return;
         const e = err as ApiError;
         if (e.status === 401) {
           onLogout();
@@ -576,7 +737,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
                 <Lock size={24} />
               </div>
               <span className="adm-locked-badge">
-                权限已锁定 · 仅超级管理员 yuehan 可操作
+                权限已锁定 · 仅超级管理员可操作
               </span>
               <h3>{mod.title}</h3>
               <p className="adm-locked-desc">{mod.desc}</p>
@@ -611,7 +772,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
               <div className="adm-card-head">
                 <div>
                   <h3>中台治理 9 大核心能力矩阵（管理员专属预览）</h3>
-                  <p>当前处于只读隔离状态，点击任意模块可查阅能力定位与数据边界；登录超级管理员账号 yuehan 后即时解锁全量操作。</p>
+                  <p>当前处于只读隔离状态，点击任意模块可查阅能力定位与数据边界；登录超级管理员账号后即时解锁全量操作。</p>
                 </div>
               </div>
               <div className="adm-locked-matrix">
@@ -700,14 +861,24 @@ export function Workspace({ account, mode, onLogout }: Props) {
     if (isWelcome) {
       return (
         <motion.section
-          className="welcome"
+          className="welcome ob-welcome"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.45, ease: OB_EASE }}
         >
-          <div className="welcome-emblem">
+          <div className="welcome-emblem ob-welcome-emblem is-3d">
             <span className="welcome-halo" aria-hidden="true" />
-            <BrandMark size={48} animated />
+            <Suspense
+              fallback={
+                <>
+                  <span className="welcome-orbit welcome-orbit--outer" aria-hidden="true" />
+                  <span className="welcome-orbit welcome-orbit--inner" aria-hidden="true" />
+                  <BrandMark size={48} animated />
+                </>
+              }
+            >
+              <WelcomeCore3D theme={theme} pulseKey={input.length} busy={busy} size={172} />
+            </Suspense>
           </div>
 
           <h1 className="welcome-title">
@@ -720,31 +891,85 @@ export function Workspace({ account, mode, onLogout }: Props) {
             )}
           </p>
 
+          <motion.div
+            layoutId="composer-shell"
+            className="composer-hero-shell"
+            transition={reducedMotion ? { duration: 0.14 } : OB_SPRING}
+          >
+            <Composer
+              variant="hero"
+              value={input}
+              onChange={setInput}
+              onSend={(q) => runQuery(q)}
+              onClearSession={handleNewChat}
+              busy={busy}
+              mode={mode}
+              domain={domain}
+              onDomain={setDomain}
+            />
+          </motion.div>
+
           <div className="inspire-grid">
-            {DEMO_SCENARIOS.map((item, idx) => (
-              <motion.button
-                key={item.id}
-                type="button"
-                className="inspire-card"
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.38, delay: 0.06 * idx, ease: [0.22, 1, 0.36, 1] }}
-                whileHover={{ y: -3 }}
-                onClick={() => runQuery(item.question)}
-              >
-                <div className="inspire-top">
-                  <span className="inspire-icon">
-                    <CardIcon name={item.icon} />
-                  </span>
-                  <span className="inspire-tag">{item.tag}</span>
-                </div>
-                <strong className="inspire-q">{item.question}</strong>
-                <div className="inspire-foot">
-                  <span>{mode === 'live' && domain === 'live' ? '直连生产库 · 实时计算' : item.meta}</span>
-                  <ArrowUpRight size={14} className="inspire-arrow" />
-                </div>
-              </motion.button>
-            ))}
+            {DEMO_SCENARIOS.map((item, idx) => {
+              const spark = INSPIRE_SPARKS[idx % INSPIRE_SPARKS.length];
+              const isGold = idx === 0;
+              const onTiltMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+                if (reducedMotion) return;
+                const el = e.currentTarget;
+                const rect = el.getBoundingClientRect();
+                const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+                const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+                el.style.setProperty('--rx', `${((0.5 - py) * 11).toFixed(2)}deg`);
+                el.style.setProperty('--ry', `${((px - 0.5) * 13).toFixed(2)}deg`);
+                el.style.setProperty('--gx', `${(px * 100).toFixed(1)}%`);
+                el.style.setProperty('--gy', `${(py * 100).toFixed(1)}%`);
+              };
+              const onTiltLeave = (e: ReactPointerEvent<HTMLButtonElement>) => {
+                const el = e.currentTarget;
+                el.style.setProperty('--rx', '0deg');
+                el.style.setProperty('--ry', '0deg');
+              };
+              return (
+                <motion.div
+                  key={item.id}
+                  initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.38, delay: 0.06 * idx, ease: OB_EASE }}
+                  className="inspire-card-wrap inspire-3d-stage"
+                >
+                  <SpotlightSurface
+                    as="button"
+                    type="button"
+                    scan
+                    gold={isGold}
+                    className={`inspire-card ob-inspire-card inspire-3d-card ${isGold ? 'is-gold' : ''}`}
+                    onPointerMove={onTiltMove}
+                    onPointerLeave={onTiltLeave}
+                    onClick={() => runQuery(item.question)}
+                  >
+                    <span className="inspire-holo-glare" aria-hidden="true" />
+                    <div className="inspire-top inspire-z-mid">
+                      <span className="inspire-icon">
+                        <CardIcon name={item.icon} />
+                      </span>
+                      <div className="inspire-meta-badges">
+                        <span className="inspire-spark-label num">{spark.metric}</span>
+                        <span className={`inspire-tag ${isGold ? 'is-gold' : ''}`}>{item.tag}</span>
+                      </div>
+                    </div>
+                    <strong className="inspire-q inspire-z-high">{item.question}</strong>
+                    <div className="inspire-preview-row inspire-z-mid">
+                      <Sparkline values={spark.values} tone={spark.tone} width={96} height={24} area animate />
+                      <span className="inspire-report-tag">3D 投研卡片</span>
+                    </div>
+                    <div className="inspire-foot inspire-z-low">
+                      <span>{mode === 'live' && domain === 'live' ? '直连生产库 · 实时计算' : item.meta}</span>
+                      <ArrowUpRight size={14} className="inspire-arrow" />
+                    </div>
+                  </SpotlightSurface>
+                </motion.div>
+              );
+            })}
           </div>
 
           {hotFaqPills.length > 0 && (
@@ -761,7 +986,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     onClick={() => runQuery(faq.question)}
                   >
                     <span>{faq.question}</span>
-                    {faq.hit_count > 0 && <em className="faq-hit">{faq.hit_count}</em>}
+                    {faq.hit_count > 0 && <em className="faq-hit num">{faq.hit_count}</em>}
                   </button>
                 ))}
               </div>
@@ -785,19 +1010,11 @@ export function Workspace({ account, mode, onLogout }: Props) {
               </div>
               <div className="ai-content">
                 {turn.status === 'thinking' && (
-                  <div className="thinking-card" role="status" aria-live="polite">
-                    <div className="thinking-head">
-                      <span className="thinking-pulse" />
-                      <strong>{turn.stageText || THINK_STAGES[turn.stage]}</strong>
-                    </div>
-                    <div className="thinking-steps">
-                      {THINK_STAGES.map((label, idx) => (
-                        <span key={label} className={idx < turn.stage ? 'done' : idx === turn.stage ? 'active' : ''}>
-                          {label}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                  <NeuralThinkingCard
+                    stage={turn.stage}
+                    stageText={turn.stageText}
+                    startedAt={turn.startedAt}
+                  />
                 )}
 
                 {turn.status === 'error' && turn.errorKind === 'clarification' && (
@@ -900,11 +1117,33 @@ export function Workspace({ account, mode, onLogout }: Props) {
 
   return (
     <motion.div
-      className="ws"
+      className={`ws ${focusMode ? 'ws--focus' : ''}`}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.45, ease: OB_EASE }}
     >
+      {/* Living Obsidian Environmental Layers */}
+      <div className="ob-matrix" aria-hidden="true" />
+      <div className="ob-grain" aria-hidden="true" />
+
+      {/* Global Command Palette (Ctrl/Cmd + K) */}
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        account={account}
+        mode={mode}
+        domain={domain}
+        theme={theme}
+        focusMode={focusMode}
+        hotFaqs={hotFaqPills}
+        onNewChat={handleNewChat}
+        onTab={setTab}
+        onDomain={setDomain}
+        onAsk={(q) => runQuery(q)}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleFocus={toggleFocusMode}
+      />
+
       {/* Global Toast Stack */}
       <div className="toast-stack" aria-live="polite">
         <AnimatePresence>
@@ -935,41 +1174,59 @@ export function Workspace({ account, mode, onLogout }: Props) {
         )}
       </AnimatePresence>
 
-      <Sidebar
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        tab={tab}
-        onTab={setTab}
-        sessions={sessions}
-        activeId={activeSession.id}
-        onSelectSession={(id) => {
-          setActiveId(id);
-          if (window.innerWidth < 1024) setSidebarOpen(false);
-        }}
-        onDeleteSession={handleDeleteSession}
-        onNewChat={handleNewChat}
-        mode={mode}
-        domain={domain}
-        onDomain={setDomain}
-        dbStatus={dbStatus}
-        favoritesCount={favorites.length}
-        pendingApprovals={govProfile?.pending_approvals ?? 0}
-        myPendingRequests={myPendingCount}
-        account={account}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onLogout={onLogout}
-        onTrialNotice={(msg) => pushToast(msg, 'warn')}
-      />
+      <motion.div
+        className="ws-sidebar-slot"
+        style={{ height: '100%', display: 'flex', flexShrink: 0 }}
+        initial={reducedMotion ? false : { opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
+        transition={{ duration: reducedMotion ? 0 : 0.46, delay: reducedMotion ? 0 : 0.08, ease: OB_EASE }}
+      >
+        <Sidebar
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+          tab={tab}
+          onTab={setTab}
+          sessions={sessions}
+          activeId={activeSession.id}
+          onSelectSession={(id) => {
+            setActiveId(id);
+            if (window.innerWidth < 1024) setSidebarOpen(false);
+          }}
+          onDeleteSession={handleDeleteSession}
+          onNewChat={handleNewChat}
+          mode={mode}
+          domain={domain}
+          onDomain={setDomain}
+          dbStatus={dbStatus}
+          favoritesCount={favorites.length}
+          pendingApprovals={govProfile?.pending_approvals ?? 0}
+          myPendingRequests={myPendingCount}
+          account={account}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onLogout={onLogout}
+          onTrialNotice={(msg) => pushToast(msg, 'warn')}
+        />
+      </motion.div>
 
       <div className="ws-main">
-        <header className="ws-topbar">
+        <AmbientAura state={auraState} />
+
+        <motion.header
+          className="ws-topbar"
+          initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
+          transition={{ duration: reducedMotion ? 0 : 0.44, delay: reducedMotion ? 0 : 0.16, ease: OB_EASE }}
+        >
           <div className="ws-topbar-left">
             {!sidebarOpen && (
               <button
                 type="button"
                 className="top-icon-btn"
-                onClick={() => setSidebarOpen(true)}
+                onClick={() => {
+                  setFocusMode(false);
+                  setSidebarOpen(true);
+                }}
                 title="展开侧边栏"
                 aria-label="展开侧边栏"
               >
@@ -984,6 +1241,17 @@ export function Workspace({ account, mode, onLogout }: Props) {
           </div>
 
           <div className="ws-topbar-right">
+            <button
+              type="button"
+              className="cmd-trigger-btn"
+              onClick={() => setCmdOpen(true)}
+              title="打开全局指挥舱 (Ctrl/⌘ + K)"
+              aria-label="打开全局指挥舱"
+            >
+              <Command size={13} />
+              <span>指挥舱</span>
+              <kbd>⌘K</kbd>
+            </button>
             {isAdmin && (
               <button
                 type="button"
@@ -999,32 +1267,56 @@ export function Workspace({ account, mode, onLogout }: Props) {
             </span>
             <button
               type="button"
+              className={`top-icon-btn ${focusMode ? 'is-active' : ''}`}
+              onClick={toggleFocusMode}
+              title={focusMode ? '退出专注模式' : '开启专注模式'}
+              aria-label={focusMode ? '退出专注模式' : '开启专注模式'}
+            >
+              {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+            <button
+              type="button"
               className="top-icon-btn"
               onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-              title={theme === 'light' ? '切换深空灰主题' : '切换珍珠白主题'}
+              title={theme === 'light' ? '切换深空黑曜石主题' : '切换珍珠白主题'}
               aria-label="切换明暗主题"
             >
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
           </div>
-        </header>
+        </motion.header>
 
-        <div className="ws-scroll" ref={scrollRef}>
-          {renderMainContent()}
-        </div>
+        <LayoutGroup id="ws-composer-group">
+          <motion.div
+            className={`ws-scroll ${isWelcome ? 'is-welcome' : ''}`}
+            ref={scrollRef}
+            initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
+            transition={{ duration: reducedMotion ? 0 : 0.48, delay: reducedMotion ? 0 : 0.24, ease: OB_EASE }}
+          >
+            {renderMainContent()}
+          </motion.div>
 
-        {tab === 'chat' && (
-          <Composer
-            value={input}
-            onChange={setInput}
-            onSend={(q) => runQuery(q)}
-            onClearSession={handleNewChat}
-            busy={busy}
-            mode={mode}
-            domain={domain}
-            onDomain={setDomain}
-          />
-        )}
+          {tab === 'chat' && !isWelcome && (
+            <motion.div
+              layoutId="composer-shell"
+              className="composer-dock-shell"
+              transition={reducedMotion ? { duration: 0.14 } : OB_SPRING}
+            >
+              <Composer
+                variant="dock"
+                value={input}
+                onChange={setInput}
+                onSend={(q) => runQuery(q)}
+                onClearSession={handleNewChat}
+                busy={busy}
+                mode={mode}
+                domain={domain}
+                onDomain={setDomain}
+              />
+            </motion.div>
+          )}
+        </LayoutGroup>
       </div>
     </motion.div>
   );

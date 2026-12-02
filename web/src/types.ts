@@ -1,7 +1,7 @@
 export type Mode = 'live' | 'demo';
 export type ThemeName = 'light' | 'dark';
 export type Domain = 'auto' | 'demo' | 'live';
-export type ErrorKind = 'clarification' | 'trial_restricted' | 'error';
+export type ErrorKind = 'clarification' | 'trial_restricted' | 'llm_restricted' | 'error';
 
 export interface Account {
   username: string;
@@ -543,10 +543,33 @@ export interface SecurityDashboardData {
   };
 }
 
+export type KbDomainCode = 'auto' | 'finance' | 'schedule' | 'product' | 'hr';
+
+export interface KbDomainInfo {
+  code: Exclude<KbDomainCode, 'auto'>;
+  name: string;
+  short_name: string;
+  partition?: string;
+  description: string;
+  accessible: boolean;
+  group_count: number;
+  doc_count: number;
+  chunk_count: number;
+}
+
+export interface KbDomainOption {
+  code: Exclude<KbDomainCode, 'auto'>;
+  name: string;
+  short_name?: string;
+  description?: string;
+}
+
 export interface KbDocItem {
   title: string;
   category: string;
   file_type: string;
+  domain?: string;
+  domain_label?: string;
   chunk_count: number;
   char_count: number;
 }
@@ -554,6 +577,9 @@ export interface KbGroup {
   id: number;
   group_name: string;
   group_desc: string;
+  domain_code?: string;
+  domain_label?: string;
+  accessible?: boolean;
   is_default: number;
   owner_group: string;
   visibility: string;
@@ -569,6 +595,8 @@ export interface KbUnit {
   document_id: string;
   group_id: number;
   group_name?: string;
+  domain_code?: string;
+  domain_label?: string;
   unit_name: string;
   original_file_name: string;
   file_type: string;
@@ -583,6 +611,7 @@ export interface KbUnit {
 }
 export interface KbQuickFaq {
   id: string;
+  domain?: string;
   tag: string;
   question: string;
 }
@@ -621,6 +650,7 @@ export interface KbFolderImportResult {
 }
 export interface KbSampleTemplate {
   id: string;
+  domain_code?: string;
   filename: string;
   title: string;
   category: string;
@@ -632,6 +662,7 @@ export interface KbOverview {
   can_call_llm: boolean;
   can_manage: boolean;
   engine: { name: string; upstream: string; vector_db: string; object_store: string; doc_store: string; meta_db?: string; pipeline: string };
+  domains?: KbDomainInfo[];
   stats: { documents: number; chunks: number; sessions: number; groups: number; units: number };
   groups: KbGroup[];
   units: KbUnit[];
@@ -676,6 +707,7 @@ export interface KbGraphLink {
 }
 export interface KbGraphData {
   online: boolean;
+  active_domain?: string;
   categories: { name: string }[];
   nodes: KbGraphNode[];
   links: KbGraphLink[];

@@ -12,7 +12,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { chartAnimation, chartTokens, glassTooltip } from '../lib/chartTheme';
 import type { ClusterDashboardData, KnowledgeGapItem, ThemeName } from '../types';
+import { CountUp } from '../ui/CountUp';
+import { useReducedMotionSafe } from '../ui/motion';
 
 interface Props {
   theme: ThemeName;
@@ -21,9 +24,11 @@ interface Props {
 }
 
 export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
+  const reducedMotion = useReducedMotionSafe();
   const [data, setData] = useState<ClusterDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState<string | null>(null);
+  const [resolvedLocal, setResolvedLocal] = useState<Record<string, string>>({});
   const chartRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -46,50 +51,58 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
     const el = chartRef.current;
     if (!el || !data || data.clusters.length === 0) return;
     const chart = echarts.init(el);
-    const dark = theme === 'dark';
-    const ink = dark ? '#cbd5e1' : '#334155';
-    const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+    const tokens = chartTokens(theme);
+    const tooltipBase = glassTooltip(theme, 'axis');
+    const anim = chartAnimation(reducedMotion, true);
     const top = data.clusters.slice(0, 10);
 
     chart.setOption({
+      ...anim,
       backgroundColor: 'transparent',
       tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        backgroundColor: dark ? '#11192c' : '#ffffff',
-        borderColor: dark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.12)',
-        textStyle: { color: dark ? '#f1f5f9' : '#0f172a', fontSize: 12 },
+        ...tooltipBase,
+        axisPointer: {
+          ...tooltipBase.axisPointer,
+          type: 'shadow',
+        },
       },
       grid: { top: 20, right: 26, bottom: 28, left: 132 },
       xAxis: {
         type: 'value',
-        axisLabel: { color: ink, fontSize: 11 },
-        splitLine: { lineStyle: { color: gridColor } },
+        axisLabel: { color: tokens.muted, fontSize: 11 },
+        splitLine: { lineStyle: { color: tokens.gridLine, type: 'dashed' } },
       },
       yAxis: {
         type: 'category',
         inverse: true,
         data: top.map((c) => c.cluster_name),
-        axisLine: { lineStyle: { color: gridColor } },
-        axisLabel: { color: ink, fontSize: 11.5 },
+        axisLine: { lineStyle: { color: tokens.gridLine } },
+        axisLabel: { color: tokens.ink, fontSize: 11.5 },
       },
       series: [
         {
           name: '语义簇问数信号量',
           type: 'bar',
-          barWidth: 15,
+          barWidth: 16,
           data: top.map((c) => ({
             value: c.query_count,
             itemStyle: {
               borderRadius: [0, 6, 6, 0],
+              shadowBlur: 10,
+              shadowColor:
+                c.status === 'boundary'
+                  ? 'rgba(245, 183, 79, 0.32)'
+                  : c.status === 'needs_tuning'
+                    ? 'rgba(251, 113, 133, 0.32)'
+                    : 'rgba(56, 189, 248, 0.28)',
               color:
                 c.status === 'boundary'
-                  ? '#fbbf24'
+                  ? tokens.gold
                   : c.status === 'needs_tuning'
-                    ? '#fb7185'
+                    ? tokens.neg
                     : new echarts.graphic.LinearGradient(0, 0, 1, 0, [
-                        { offset: 0, color: '#0284c7' },
-                        { offset: 1, color: '#38bdf8' },
+                        { offset: 0, color: tokens.sky },
+                        { offset: 1, color: tokens.cyan },
                       ]),
             },
           })),
@@ -103,7 +116,7 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
       ro.disconnect();
       chart.dispose();
     };
-  }, [data, theme]);
+  }, [data, reducedMotion, theme]);
 
   const handleAction = async (gap: KnowledgeGapItem, action: 'promote_faq' | 'add_eval' | 'generate_yaml') => {
     const key = `${gap.id}-${action}`;
@@ -115,6 +128,7 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
         domain: gap.domain,
         action,
       });
+      if (gap.id < 0) setResolvedLocal((prev) => ({ ...prev, [`${gap.id}-${gap.question}`]: action }));
       onToast(res.message, 'ok');
       await load();
       if (action === 'generate_yaml' && res.yaml_draft && onOpenYamlDraft) {
@@ -144,49 +158,49 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
 
       {/* Flywheel KPIs */}
       <div className="adm-kpi-grid">
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>累计捕获意图信号</span>
             <Radar size={15} className="tone-accent" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{fw?.total_signals ?? '—'}</strong>
+            <strong>{fw ? <CountUp key={`sig-${fw.total_signals}`} value={fw.total_signals} /> : '—'}</strong>
             <em>条</em>
           </div>
           <span className="adm-kpi-sub">聚合为 {fw?.cluster_count ?? 0} 个金融语义簇</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface ob-surface--gold">
           <div className="adm-kpi-top">
             <span>语义知识覆盖率</span>
             <TrendingUp size={15} className="tone-pos" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{fw ? fw.coverage_rate.toFixed(1) : '—'}</strong>
+            <strong>{fw ? <CountUp key={`cov-${fw.coverage_rate}`} value={fw.coverage_rate.toFixed(1)} /> : '—'}</strong>
             <em>%</em>
           </div>
           <span className="adm-kpi-sub">飞轮驱动持续提升指标命中率</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>待补齐知识缺口</span>
             <Lightbulb size={15} className="tone-warn" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{fw?.open_gaps ?? 0}</strong>
+            <strong>{fw ? <CountUp key={`og-${fw.open_gaps}`} value={fw.open_gaps} /> : 0}</strong>
             <em>项</em>
           </div>
           <span className="adm-kpi-sub">支持一键转 YAML 草稿热上线</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>飞轮已闭环转化</span>
             <CheckCircle2 size={15} className="tone-pos" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{fw?.resolved_gaps ?? 0}</strong>
+            <strong>{fw ? <CountUp key={`rg-${fw.resolved_gaps}`} value={fw.resolved_gaps} /> : 0}</strong>
             <em>项</em>
           </div>
           <span className="adm-kpi-sub">已回流至 FAQ / 评测 / YAML 知识库</span>
@@ -203,14 +217,18 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
         </div>
 
         <div className="adm-gap-grid">
-          {(data?.gaps ?? []).map((gap) => (
-            <div key={`${gap.id}-${gap.question}`} className={`adm-gap-card ${gap.status}`}>
+          {(data?.gaps ?? []).map((gap) => {
+            const loc = resolvedLocal[`${gap.id}-${gap.question}`];
+            const st = loc ? 'resolved' : gap.status;
+            const act = loc || gap.resolved_action;
+            return (
+            <div key={`${gap.id}-${gap.question}`} className={`adm-gap-card ${st}`}>
               <div className="adm-gap-top">
                 <div className="adm-gap-badges">
                   <span className="adm-pill accent">{gap.domain}</span>
                   <span className="adm-pill neutral">{gap.cluster_name}</span>
-                  <span className={`adm-pill ${gap.status === 'resolved' ? 'pos' : 'warn'}`}>
-                    {gap.status === 'resolved' ? `已闭环 · ${gap.resolved_action}` : `高频缺口 · ${gap.signal_count} 次信号`}
+                  <span className={`adm-pill ${st === 'resolved' ? 'pos' : 'warn'}`}>
+                    {st === 'resolved' ? `已闭环 · ${act}` : `高频缺口 · ${gap.signal_count} 次信号`}
                   </span>
                 </div>
               </div>
@@ -244,7 +262,8 @@ export function AdminClusters({ theme, onToast, onOpenYamlDraft }: Props) {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

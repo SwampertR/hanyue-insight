@@ -10,9 +10,11 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { downloadBlob } from '../lib/format';
 import { api } from '../api';
 import type { MaskRuleType, MaskingRuleItem, SecurityDashboardData } from '../types';
+import { CipherText } from '../ui/CipherText';
 
 interface Props {
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'err') => void;
@@ -43,6 +45,8 @@ export function AdminSecurity({ onToast }: Props) {
   const [simType, setSimType] = useState<MaskRuleType>('bank_card');
   const [simInput, setSimInput] = useState('6228480019283746512');
   const [simOutput, setSimOutput] = useState('622848 ********* 6512');
+  const simTimerRef = useRef<number | null>(null);
+  const simSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,6 +62,7 @@ export function AdminSecurity({ onToast }: Props) {
 
   useEffect(() => {
     load();
+    return () => { if (simTimerRef.current) window.clearTimeout(simTimerRef.current); };
   }, [load]);
 
   const handleToggleRule = async (rule: MaskingRuleItem) => {
@@ -86,7 +91,7 @@ export function AdminSecurity({ onToast }: Props) {
         table_name: tableName.trim(),
         column_name: colName.trim(),
         rule_type: ruleType,
-        exempt_groups: ['super_admin'],
+        exempt_groups: data?.masking_rules.find((r) => r.table_name === tableName.trim() && r.column_name === colName.trim())?.exempt_groups || ['super_admin'],
         sample_raw: sampleRaw.trim() || 'SAMPLE_1234567890',
         description: desc.trim() || `${tableName}.${colName} 动态脱敏策略`,
         enabled: true,
@@ -110,32 +115,28 @@ export function AdminSecurity({ onToast }: Props) {
     }
   };
 
-  const handleSimPreview = async (nextType: MaskRuleType, nextSample: string) => {
+  const handleSimPreview = (nextType: MaskRuleType, nextSample: string) => {
+    const clipped = nextSample.slice(0, 120);
     setSimType(nextType);
-    setSimInput(nextSample);
-    if (!nextSample.trim()) {
-      setSimOutput('');
-      return;
-    }
-    try {
-      const res = await api.adminMaskPreview(nextType, nextSample);
-      setSimOutput(res.masked);
-    } catch {
-      /* ignore */
-    }
+    setSimInput(clipped);
+    if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+    const seq = ++simSeqRef.current;
+    if (!clipped.trim()) { setSimOutput(''); return; }
+    simTimerRef.current = window.setTimeout(async () => {
+      try {
+        const res = await api.adminMaskPreview(nextType, clipped);
+        if (simSeqRef.current === seq) setSimOutput(res.masked);
+      } catch (e) {
+        if (simSeqRef.current === seq) onToast((e as Error).message || '脱敏预览失败', 'warn');
+      }
+    }, 240);
   };
 
   const handleExportReport = async () => {
     setExporting(true);
     try {
       const res = await api.adminExportReport();
-      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = res.filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(res.filename, res.markdown, 'text/markdown;charset=utf-8;');
       onToast(`已导出完整中台治理评测报告：${res.filename}`, 'ok');
       await load();
     } catch (e) {
@@ -164,12 +165,12 @@ export function AdminSecurity({ onToast }: Props) {
       </div>
 
       {/* Live Masking Simulator */}
-      <section className="adm-card adm-sim-card">
+      <section className="adm-card ob-surface ob-surface--gold adm-sim-card">
         <div className="adm-card-head">
           <h3>
             <Sparkles size={15} /> 动态脱敏算法实时沙盒测试
           </h3>
-          <span className="adm-muted-tag">即时验证银行 PII 敏感数据遮蔽效果</span>
+          <span className="adm-muted-tag">密码学字符扰动解码 · 即时验证银行 PII 遮蔽效果</span>
         </div>
         <div className="adm-sim-grid">
           <label className="adm-field">
@@ -184,15 +185,18 @@ export function AdminSecurity({ onToast }: Props) {
             <span>原始敏感数据（明文）</span>
             <input
               value={simInput}
+              maxLength={120}
               onChange={(e) => handleSimPreview(simType, e.target.value)}
               placeholder="输入手机号、银行卡号或姓名…"
             />
           </label>
           <div className="adm-field">
             <span>脱敏输出结果（密态展示）</span>
-            <div className="adm-sim-output">
+            <div className="adm-sim-output ob-cipher-box">
               <EyeOff size={14} />
-              <code>{simOutput || '—'}</code>
+              <code>
+                <CipherText text={simOutput || '—'} duration={780} />
+              </code>
             </div>
           </div>
         </div>

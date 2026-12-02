@@ -56,25 +56,29 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
     kpis.push({ label: '查询耗时', value: num(elapsed, 0), unit: 'ms' });
     insights.push(`${r.metric.name}为 **${v.value} ${v.unit}**${r.as_of ? `（截至 ${r.as_of}，北京时间）` : ''}。`);
   } else if (r.chart === 'line') {
-    const first = valid[0];
-    const last = valid[valid.length - 1];
-    const peak = Math.max(...valid);
-    const low = Math.min(...valid);
-    const peakRow = rows[values.indexOf(peak)];
-    const avg = valid.reduce((s, v) => s + v, 0) / (valid.length || 1);
-    const lastF = fmtValue(last ?? null, unit);
-    kpis.push({ label: '最新值', value: lastF.value, unit: lastF.unit, delta: first !== undefined && last !== undefined ? delta(first, last) : undefined, trend: valid, hint: '较区间首期' });
-    const peakF = fmtValue(peak, unit);
-    kpis.push({ label: '区间峰值', value: peakF.value, unit: peakF.unit, hint: label(peakRow?.label) });
-    const avgF = fmtValue(avg, unit);
-    kpis.push({ label: '区间均值', value: avgF.value, unit: avgF.unit, hint: `${valid.length} 个观测点` });
-    const lowF = fmtValue(low, unit);
-    kpis.push({ label: '区间低点', value: lowF.value, unit: lowF.unit, hint: label(rows[values.indexOf(low)]?.label) });
-    if (first !== undefined && last !== undefined) {
+    if (valid.length === 0) {
+      kpis.push({ label: '最新值', value: '—', unit, hint: '暂无有效观测点' });
+      kpis.push({ label: '查询耗时', value: num(elapsed, 0), unit: 'ms' });
+      insights.push(`${r.metric.name}在当前区间内暂无有效数值记录。`);
+    } else {
+      const first = valid[0];
+      const last = valid[valid.length - 1];
+      const peak = Math.max(...valid);
+      const low = Math.min(...valid);
+      const peakRow = rows[values.indexOf(peak)];
+      const avg = valid.reduce((s, v) => s + v, 0) / valid.length;
+      const lastF = fmtValue(last, unit);
+      kpis.push({ label: '最新值', value: lastF.value, unit: lastF.unit, delta: delta(first, last), trend: valid, hint: '较区间首期' });
+      const peakF = fmtValue(peak, unit);
+      kpis.push({ label: '区间峰值', value: peakF.value, unit: peakF.unit, hint: label(peakRow?.label) });
+      const avgF = fmtValue(avg, unit);
+      kpis.push({ label: '区间均值', value: avgF.value, unit: avgF.unit, hint: `${valid.length} 个观测点` });
+      const lowF = fmtValue(low, unit);
+      kpis.push({ label: '区间低点', value: lowF.value, unit: lowF.unit, hint: label(rows[values.indexOf(low)]?.label) });
       const d = delta(first, last);
       insights.push(`${r.metric.name}由 **${fmtValue(first, unit).value}** 变为 **${lastF.value} ${lastF.unit}**${d ? `，区间变动 **${d.text}**` : ''}。`);
+      insights.push(`峰值出现在 **${label(peakRow?.label)}**，为 **${peakF.value} ${peakF.unit}**。`);
     }
-    insights.push(`峰值出现在 **${label(peakRow?.label)}**，为 **${peakF.value} ${peakF.unit}**。`);
   } else {
     const pairs = rows.map((row, i) => ({ label: label(row.label), v: values[i] })).filter((p) => p.v !== null) as { label: string; v: number }[];
     const sorted = [...pairs].sort((a, b) => b.v - a.v);

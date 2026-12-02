@@ -423,6 +423,7 @@ MYSQL_TABLES_DDL: list[str] = [
         id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
         group_name VARCHAR(191) NOT NULL UNIQUE,
         group_desc VARCHAR(500) NOT NULL DEFAULT '',
+        domain_code VARCHAR(32) NOT NULL DEFAULT 'finance',
         is_default TINYINT NOT NULL DEFAULT 0,
         owner_group VARCHAR(64) NOT NULL DEFAULT 'trial_readonly',
         visibility VARCHAR(32) NOT NULL DEFAULT 'public',
@@ -462,6 +463,16 @@ def init_gov_mysql_schema(raw_conn: Any | None = None) -> None:
             with conn.cursor() as cur:
                 for ddl in MYSQL_TABLES_DDL:
                     cur.execute(ddl)
+                cur.execute(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'kb_groups' AND COLUMN_NAME = 'domain_code'"
+                )
+                row = cur.fetchone()
+                has_col = (row[0] if isinstance(row, (list, tuple)) else next(iter(row.values()))) if row else 0
+                if not has_col:
+                    cur.execute(
+                        "ALTER TABLE kb_groups ADD COLUMN domain_code VARCHAR(32) NOT NULL DEFAULT 'finance' AFTER group_desc"
+                    )
             conn.commit()
             _SCHEMA_INITIALIZED = True
             logger.info("Initialized MySQL finance_gov schema (22 tables ready)")

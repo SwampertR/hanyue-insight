@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { downloadBlob } from '../lib/format';
+import { areaLayers, chartAnimation, chartTokens, glassTooltip, glowLine } from '../lib/chartTheme';
 import type { AdminOverviewData, CatalogMetric, EvalRunDetail, ThemeName } from '../types';
+import { CountUp } from '../ui/CountUp';
+import { useReducedMotionSafe } from '../ui/motion';
 
 interface Props {
   theme: ThemeName;
@@ -24,6 +28,7 @@ interface Props {
 }
 
 export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
+  const reducedMotion = useReducedMotionSafe();
   const [data, setData] = useState<AdminOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [runningEval, setRunningEval] = useState(false);
@@ -37,6 +42,7 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
   const [caseType, setCaseType] = useState<'metric' | 'clarification'>('metric');
   const [caseMetric, setCaseMetric] = useState('');
   const [caseCat, setCaseCat] = useState('自定义评测');
+  const [addingCase, setAddingCase] = useState(false);
 
   const chartRef = useRef<HTMLDivElement>(null);
 
@@ -62,60 +68,51 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
     const el = chartRef.current;
     if (!el || !data || data.eval_history.length === 0) return;
     const chart = echarts.init(el);
-    const dark = theme === 'dark';
-    const ink = dark ? '#cbd5e1' : '#334155';
-    const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
+    const tokens = chartTokens(theme);
+    const tooltipBase = glassTooltip(theme, 'axis');
+    const anim = chartAnimation(reducedMotion);
     const history = data.eval_history;
 
     chart.setOption({
+      ...anim,
       backgroundColor: 'transparent',
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: dark ? '#11192c' : '#ffffff',
-        borderColor: dark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.12)',
-        textStyle: { color: dark ? '#f1f5f9' : '#0f172a', fontSize: 12 },
-      },
+      tooltip: tooltipBase,
       legend: {
         top: 0,
         right: 8,
-        textStyle: { color: ink, fontSize: 12 },
+        textStyle: { color: tokens.ink, fontSize: 12 },
       },
-      grid: { top: 34, right: 20, bottom: 26, left: 44 },
+      grid: { top: 40, right: 20, bottom: 26, left: 48 },
       xAxis: {
         type: 'category',
         data: history.map((r) => `#${r.id} ${r.created_at.slice(5, 16)}`),
-        axisLine: { lineStyle: { color: gridColor } },
-        axisLabel: { color: ink, fontSize: 11 },
+        axisLine: { lineStyle: { color: tokens.gridLine } },
+        axisLabel: { color: tokens.ink, fontSize: 11 },
       },
       yAxis: {
         type: 'value',
         min: 0,
         max: 100,
-        axisLabel: { color: ink, fontSize: 11, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: gridColor } },
+        axisLabel: { color: tokens.muted, fontSize: 11, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: tokens.gridLine, type: 'dashed' } },
       },
       series: [
         {
           name: '评测综合得分',
           type: 'line',
-          smooth: true,
+          smooth: 0.34,
           symbolSize: 7,
           data: history.map((r) => r.overall_score),
-          itemStyle: { color: '#38bdf8' },
-          areaStyle: {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: 'rgba(56,189,248,0.26)' },
-              { offset: 1, color: 'rgba(56,189,248,0.01)' },
-            ]),
-          },
+          ...glowLine(tokens.sky, theme),
+          areaStyle: areaLayers(tokens.sky, theme),
         },
         {
           name: 'SQL 语法准确率',
           type: 'line',
-          smooth: true,
+          smooth: 0.34,
           symbolSize: 7,
           data: history.map((r) => r.sql_accuracy),
-          itemStyle: { color: '#34d399' },
+          ...glowLine(tokens.pos, theme),
         },
       ],
     });
@@ -126,19 +123,13 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
       ro.disconnect();
       chart.dispose();
     };
-  }, [data, theme]);
+  }, [data, reducedMotion, theme]);
 
   const handleExportReport = async () => {
     setExporting(true);
     try {
       const res = await api.adminExportReport();
-      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = res.filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(res.filename, res.markdown, 'text/markdown;charset=utf-8;');
       onToast(`已导出中台治理与 SQL 评测报告：${res.filename}`, 'ok');
     } catch (e) {
       onToast((e as Error).message || '导出报告失败', 'err');
@@ -164,7 +155,8 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
 
   const handleAddCase = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!caseName.trim() || !caseQ.trim()) return;
+    if (addingCase || !caseName.trim() || !caseQ.trim()) return;
+    setAddingCase(true);
     try {
       await api.adminAddEvalCase({
         name: caseName.trim(),
@@ -180,6 +172,8 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
       await load();
     } catch (err) {
       onToast((err as Error).message || '新增失败', 'err');
+    } finally {
+      setAddingCase(false);
     }
   };
 
@@ -219,49 +213,57 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
 
       {/* KPI Strip */}
       <div className="adm-kpi-grid">
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface ob-surface--gold">
           <div className="adm-kpi-top">
             <span>SQL 语法执行准确率</span>
             <ShieldCheck size={15} className="tone-pos" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{kpis ? kpis.sql_accuracy.toFixed(1) : '—'}</strong>
+            <strong>
+              {kpis ? <CountUp key={`acc-${kpis.sql_accuracy}`} value={kpis.sql_accuracy.toFixed(1)} /> : '—'}
+            </strong>
             <em>%</em>
           </div>
           <span className="adm-kpi-sub">累计执行 {kpis?.total_queries ?? 0} 次问数审计</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>回答有帮助好评率</span>
             <ThumbsUp size={15} className="tone-accent" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{kpis ? kpis.helpful_rate.toFixed(1) : '—'}</strong>
+            <strong>
+              {kpis ? <CountUp key={`help-${kpis.helpful_rate}`} value={kpis.helpful_rate.toFixed(1)} /> : '—'}
+            </strong>
             <em>%</em>
           </div>
           <span className="adm-kpi-sub">共收录 {kpis?.feedback_total ?? 0} 条用户评价</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>无关问题澄清拦截</span>
             <Activity size={15} className="tone-warn" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{kpis?.clarification_count ?? 0}</strong>
+            <strong>
+              {kpis ? <CountUp key={`clr-${kpis.clarification_count}`} value={kpis.clarification_count} /> : 0}
+            </strong>
             <em>次</em>
           </div>
           <span className="adm-kpi-sub">澄清拦截占比 {kpis ? kpis.clarification_rate.toFixed(1) : '0.0'}%</span>
         </div>
 
-        <div className="adm-kpi">
+        <div className="adm-kpi ob-surface">
           <div className="adm-kpi-top">
             <span>平均端到端耗时</span>
             <Clock size={15} className="tone-muted" />
           </div>
           <div className="adm-kpi-val">
-            <strong>{kpis ? Math.round(kpis.avg_elapsed_ms) : '—'}</strong>
+            <strong>
+              {kpis ? <CountUp key={`ms-${Math.round(kpis.avg_elapsed_ms)}`} value={Math.round(kpis.avg_elapsed_ms)} /> : '—'}
+            </strong>
             <em>ms</em>
           </div>
           <span className="adm-kpi-sub">
@@ -416,8 +418,8 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
                 </select>
               )}
               <input value={caseCat} onChange={(e) => setCaseCat(e.target.value)} placeholder="分组标签" className="w-sm" />
-              <button type="submit" className="adm-btn primary">
-                <Plus size={14} /> 添加案例
+              <button type="submit" className="adm-btn primary" disabled={addingCase}>
+                <Plus size={14} /> {addingCase ? '添加中…' : '添加案例'}
               </button>
             </form>
 

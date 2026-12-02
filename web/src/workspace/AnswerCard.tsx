@@ -10,8 +10,12 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Answer, Followup, Kpi, ThemeName } from '../types';
+import { CountUp } from '../ui/CountUp';
+import { OB_EASE } from '../ui/motion';
+import { Sparkline } from '../ui/Sparkline';
+import { SpotlightSurface, useSpotlight } from '../ui/SpotlightSurface';
 import { DataPanel } from './DataPanel';
 import { TraceBar } from './TraceBar';
 
@@ -28,43 +32,52 @@ interface Props {
 
 const NEG_TAGS = ['口径偏差', 'SQL 有误', '图表不清', '响应偏慢', '数据缺失'];
 
-function Sparkline({ values, good = true }: { values: number[]; good?: boolean }) {
-  if (values.length < 2) return null;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const w = 68;
-  const h = 24;
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 3 - ((v - min) / span) * (h - 6)}`).join(' ');
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={`spark ${good ? 'good' : 'bad'}`} aria-hidden="true">
-      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function KpiCard({ kpi }: { kpi: Kpi }) {
+function KpiCard({ kpi, isPrimary }: { kpi: Kpi; isPrimary: boolean }) {
   const tone = kpi.delta ? (kpi.delta.good ? 'pos' : 'neg') : '';
+  const sparkTone = !kpi.delta && isPrimary ? 'gold' : undefined;
+
   return (
-    <div className="kpi-card">
+    <SpotlightSurface
+      scan
+      gold={isPrimary}
+      className={`kpi-card ob-kpi-card ${isPrimary ? 'is-primary' : ''} ${tone ? `tone-${tone}` : ''}`}
+    >
       <div className="kpi-top">
         <span className="kpi-label">{kpi.label}</span>
         {kpi.delta && (
           <span className={`kpi-delta ${tone}`}>
-            {kpi.delta.dir === 'up' ? <ArrowUpRight size={12} /> : kpi.delta.dir === 'down' ? <ArrowDownRight size={12} /> : <Minus size={12} />}
+            {kpi.delta.dir === 'up' ? (
+              <ArrowUpRight size={12} />
+            ) : kpi.delta.dir === 'down' ? (
+              <ArrowDownRight size={12} />
+            ) : (
+              <Minus size={12} />
+            )}
             {kpi.delta.text}
           </span>
         )}
       </div>
       <div className="kpi-main">
         <div className="kpi-val-wrap">
-          <strong className="kpi-val">{kpi.value}</strong>
+          <strong className="kpi-val">
+            <CountUp value={kpi.value} />
+          </strong>
           {kpi.unit && <span className="kpi-unit">{kpi.unit}</span>}
         </div>
-        {kpi.trend && <Sparkline values={kpi.trend} good={kpi.delta ? kpi.delta.good : true} />}
+        {kpi.trend && (
+          <Sparkline
+            values={kpi.trend}
+            good={kpi.delta ? kpi.delta.good : true}
+            tone={sparkTone}
+            width={60}
+            height={26}
+            area
+            animate
+          />
+        )}
       </div>
       {kpi.hint && <span className="kpi-hint">{kpi.hint}</span>}
-    </div>
+    </SpotlightSurface>
   );
 }
 
@@ -81,6 +94,9 @@ function RichLine({ text }: { text: string }) {
 }
 
 export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowup, onFeedback }: Props) {
+  const cardRef = useRef<HTMLElement>(null);
+  useSpotlight(cardRef);
+
   const [showNegForm, setShowNegForm] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState('');
@@ -117,10 +133,11 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
 
   return (
     <motion.article
-      className="answer-card"
+      ref={cardRef}
+      className="answer-card ob-surface ob-answer-card"
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.4, ease: OB_EASE }}
     >
       <TraceBar trace={answer.trace} />
 
@@ -150,8 +167,8 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
 
         {answer.kpis.length > 0 && (
           <div className="kpi-grid">
-            {answer.kpis.map((kpi) => (
-              <KpiCard key={kpi.label} kpi={kpi} />
+            {answer.kpis.map((kpi, idx) => (
+              <KpiCard key={kpi.label} kpi={kpi} isPrimary={idx === 0} />
             ))}
           </div>
         )}
@@ -166,10 +183,10 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
         />
 
         {answer.insights.length > 0 && (
-          <section className="insight-box">
+          <section className="insight-box ob-insight-box">
             <div className="insight-head">
               <Sparkles size={14} />
-              <span>经营洞察总结</span>
+              <span>核心金融洞察结论</span>
             </div>
             <ul>
               {answer.insights.map((line, i) => (
@@ -194,12 +211,12 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
 
         {answer.followups.length > 0 && (
           <footer className="followup-bar">
-            <span className="followup-label">猜你想继续问</span>
+            <span className="followup-label">深度追问与多维下钻</span>
             <div className="followup-list">
               {answer.followups.map((item) => (
                 <button key={item.label} type="button" className="followup-pill" onClick={() => onFollowup(item)}>
                   <span>{item.label}</span>
-                  <ArrowUpRight size={13} />
+                  <ArrowUpRight size={13} className="followup-arrow" />
                 </button>
               ))}
             </div>

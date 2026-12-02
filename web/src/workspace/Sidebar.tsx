@@ -162,10 +162,9 @@ export function Sidebar({
           </button>
         </div>
 
-        <button type="button" className="sb-new-btn" onClick={() => { handleNav('chat'); onNewChat(); }}>
+        <button type="button" className="sb-new-btn" onClick={() => { handleNav('chat'); onNewChat(); }} title="新建空白问数会话">
           <Plus size={16} strokeWidth={2.2} />
           <span>新建问数</span>
-          <kbd>⌘K</kbd>
         </button>
 
         {/* Data source status capsule */}
@@ -257,7 +256,7 @@ export function Sidebar({
               {isAdmin ? (
                 pendingApprovals > 0 && <em className="sb-badge warn">{pendingApprovals}</em>
               ) : (
-                <em className="sb-gov-lock-pill" title="以下 9 项中台治理功能仅向管理员 yuehan 开放">
+                <em className="sb-gov-lock-pill" title="以下 9 项中台治理功能仅向系统管理员开放">
                   <Lock size={10} /> 仅管理员
                 </em>
               )}
@@ -292,7 +291,7 @@ export function Sidebar({
                     type="button"
                     className={`sb-nav-item locked ${active ? 'on-locked' : ''}`}
                     aria-disabled="true"
-                    title={`${item.label}（仅超级管理员 yuehan 可用 · 点击查看功能说明）`}
+                    title={`${item.label}（仅系统管理员可用 · 点击查看功能说明）`}
                     onClick={() => {
                       handleNav(item.id);
                       onTrialNotice?.(

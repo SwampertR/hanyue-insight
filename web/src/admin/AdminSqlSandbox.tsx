@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { csv, downloadBlob } from '../lib/format';
 import type { SqlExecResult, SqlPresetItem } from '../types';
 
 interface Props {
@@ -61,21 +62,11 @@ export function AdminSqlSandbox({ onToast }: Props) {
 
   const handleExportCsv = () => {
     if (!result || !result.columns.length) return;
-    const esc = (v: unknown) => {
-      const s = v === null || v === undefined ? '' : String(v);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [
-      result.columns.map(esc).join(','),
-      ...result.rows.map((r) => result.columns.map((c) => esc(r[c])).join(',')),
+    const rows: (string | number | null)[][] = [
+      result.columns,
+      ...result.rows.map((r) => result.columns.map((c) => (r[c] === null || r[c] === undefined ? null : typeof r[c] === 'number' ? (r[c] as number) : String(r[c])))),
     ];
-    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `越界问数_SQL沙箱结果_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(`越界问数_SQL沙箱结果_${new Date().toISOString().slice(0, 10)}.csv`, csv(rows), 'text/csv;charset=utf-8;');
     onToast('已导出 CSV 结果集', 'ok');
   };
 
@@ -86,13 +77,14 @@ export function AdminSqlSandbox({ onToast }: Props) {
           <span className="adm-eyebrow">ADMIN READ-ONLY SQL WORKBENCH & EXPLAIN ANALYZER</span>
           <h2>只读 SQL 沙箱与 MySQL EXPLAIN 执行计划诊断</h2>
           <p>
-            仅超级管理员 <strong>yuehan</strong> 可用，运行在 <code>START TRANSACTION READ ONLY</code> + 5s 超时防线内；支持一键切换<strong>敏感字段动态脱敏</strong>并实时输出 MySQL 执行计划评分。
+            仅超级管理员可用，运行在 <code>START TRANSACTION READ ONLY</code> + 5s 超时防线内；支持一键切换<strong>敏感字段动态脱敏</strong>并实时输出 MySQL 执行计划评分。
           </p>
         </div>
         <div className="adm-head-actions">
           <button
             type="button"
             className={`adm-btn ${applyMasking ? 'primary' : 'ghost'}`}
+            disabled={running}
             onClick={() => {
               const next = !applyMasking;
               setApplyMasking(next);

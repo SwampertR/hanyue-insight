@@ -1,0 +1,120 @@
+/* ============================================================================
+ * Obsidian Quant Observatory · Design Tokens
+ * 暗色旗舰 (html[data-theme='dark']) 与 亮色 (:root) 双态色阶
+ * ============================================================================ */
+
+:root {
+  /* Motion & Radius */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --r-lg: 20px;
+  --r-xl: 28px;
+
+  /* Obsidian Light Scale */
+  --ob-0: #F2F4F8;
+  --ob-1: #F7F8FA;
+  --ob-2: #FFFFFF;
+  --ob-3: #F1F4F8;
+
+  /* Quant Signature Tokens (Light) */
+  --q-cyan: #0D9488;
+  --q-sky: #0284C7;
+  --q-gold: #B7791F;
+  --q-gold-soft: rgba(183, 121, 31, 0.1);
+
+  /* Optical Material Tokens (Light) */
+  --ob-specular: rgba(255, 255, 255, 0.88);
+  --ob-spotlight: rgba(2, 132, 199, 0.26);
+  --ob-spotlight-gold: rgba(183, 121, 31, 0.28);
+  --ob-scan-tint: rgba(2, 132, 199, 0.08);
+  --ob-surface-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 8px 24px -14px rgba(15, 23, 42, 0.1),
+    0 24px 48px -28px rgba(15, 23, 42, 0.12);
+  --ob-grain-opacity: 0.02;
+  --ob-matrix-dot: rgba(15, 23, 42, 0.04);
+
+  /* --ws-* Compatibility Overrides (Light) */
+  --ws-bg: #F7F8FA;
+  --ws-sidebar: rgba(255, 255, 255, 0.78);
+  --ws-surface: rgba(255, 255, 255, 0.88);
+  --ws-surface-2: #F1F4F8;
+  --ws-surface-hover: #E8EEF5;
+  --ws-border: rgba(15, 23, 42, 0.08);
+  --ws-border-strong: rgba(15, 23, 42, 0.16);
+  --ws-ink: #0F172A;
+  --ws-ink-2: #334155;
+  --ws-muted: #55657A;
+  --ws-subtle: #64748B;
+  --ws-accent: #0284C7;
+  --ws-accent-2: #0D9488;
+  --ws-accent-soft: rgba(2, 132, 199, 0.09);
+  --ws-accent-ring: rgba(2, 132, 199, 0.22);
+  --ws-pos: #047857;
+  --ws-pos-bg: rgba(4, 120, 87, 0.1);
+  --ws-neg: #E11D48;
+  --ws-neg-bg: rgba(225, 29, 72, 0.1);
+  --ws-warn: #B7791F;
+  --ws-warn-bg: rgba(183, 121, 31, 0.12);
+  --ws-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+  --ws-shadow-md: 0 10px 30px -12px rgba(15, 23, 42, 0.09), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --ws-shadow-lg: 0 22px 54px -18px rgba(15, 23, 42, 0.15), 0 4px 16px rgba(15, 23, 42, 0.05);
+  --ws-code-bg: #0B101B;
+  --ws-code-ink: #E2E8F0;
+  --ws-glass: rgba(255, 255, 255, 0.82);
+}
+
+html[data-theme='dark'] {
+  /* Obsidian Dark Scale (Flagship Default) */
+  --ob-0: #04060A;
+  --ob-1: #080C14;
+  --ob-2: #0E1420;
+  --ob-3: #141B2A;
+
+  /* Quant Signature Tokens (Dark) */
+  --q-cyan: #5EEAD4;
+  --q-sky: #38BDF8;
+  --q-gold: #F5B74F;
+  --q-gold-soft: rgba(245, 183, 79, 0.12);
+
+  /* Optical Material Tokens (Dark) */
+  --ob-specular: rgba(255, 255, 255, 0.22);
+  --ob-spotlight: rgba(94, 234, 212, 0.35);
+  --ob-spotlight-gold: rgba(245, 183, 79, 0.38);
+  --ob-scan-tint: rgba(255, 255, 255, 0.11);
+  --ob-surface-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.04) inset,
+    0 8px 24px -12px rgba(0, 0, 0, 0.6),
+    0 30px 60px -30px rgba(0, 0, 0, 0.7);
+  --ob-grain-opacity: 0.035;
+  --ob-matrix-dot: rgba(148, 197, 255, 0.07);
+
+  /* --ws-* Compatibility Overrides (Dark) */
+  --ws-bg: var(--ob-1);
+  --ws-sidebar: rgba(8, 12, 20, 0.72);
+  --ws-surface: rgba(14, 20, 32, 0.78);
+  --ws-surface-2: #111827;
+  --ws-surface-hover: #172033;
+  --ws-border: rgba(148, 197, 255, 0.08);
+  --ws-border-strong: rgba(148, 197, 255, 0.16);
+  --ws-ink: #F1F5F9;
+  --ws-ink-2: #CBD5E1;
+  --ws-muted: #94A3B8;
+  --ws-subtle: #6E8098;
+  --ws-accent: #38BDF8;
+  --ws-accent-2: #5EEAD4;
+  --ws-accent-soft: rgba(56, 189, 248, 0.12);
+  --ws-accent-ring: rgba(94, 234, 212, 0.28);
+  --ws-pos: #34D399;
+  --ws-pos-bg: rgba(52, 211, 153, 0.14);
+  --ws-neg: #FB7185;
+  --ws-neg-bg: rgba(251, 113, 133, 0.14);
+  --ws-warn: #F5B74F;
+  --ws-warn-bg: rgba(245, 183, 79, 0.14);
+  --ws-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --ws-shadow-md: 0 12px 32px -12px rgba(0, 0, 0, 0.62);
+  --ws-shadow-lg: 0 28px 64px -18px rgba(0, 0, 0, 0.78);
+  --ws-code-bg: #05080E;
+  --ws-code-ink: #E2E8F0;
+  --ws-glass: rgba(8, 12, 20, 0.72);
+}

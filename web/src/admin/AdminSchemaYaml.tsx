@@ -73,6 +73,12 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
   const [toVerId, setToVerId] = useState<number>(0);
   const [diffResult, setDiffResult] = useState<YamlDiffResult | null>(null);
   const [rollingBackId, setRollingBackId] = useState<number | null>(null);
+  const selectedNameRef = useRef<string>('');
+  const tablesRef = useRef<SchemaTableItem[]>([]);
+  const templateLoadedRef = useRef(false);
+  const diffReqRef = useRef(0);
+  selectedNameRef.current = selectedName;
+  tablesRef.current = tables;
 
   const loadSchema = useCallback(async () => {
     try {
@@ -81,14 +87,14 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
       setKbs(s.knowledge_bases);
       setMysqlCount(s.mysql_table_count);
       setGroups(g.groups);
-      if (!selectedName && s.tables.length > 0) {
+      if (!selectedNameRef.current && s.tables.length > 0) {
         const preferred = s.tables.find((t) => t.name === 'loan_contract') ?? s.tables[0];
         setSelectedName(preferred.name);
       }
     } catch (e) {
       onToast((e as Error).message || '加载 MySQL 数据字典失败', 'err');
     }
-  }, [onToast, selectedName]);
+  }, [onToast]);
 
   const loadVersions = useCallback(async () => {
     try {
@@ -132,7 +138,7 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
       .then((d) => {
         if (cancelled) return;
         setDetail(d);
-        const listRow = tables.find((t) => t.name === selectedName);
+        const listRow = tablesRef.current.find((t) => t.name === selectedName);
         setEditDisplay(d.display_name || listRow?.display_name || selectedName);
         setEditDesc(d.description || listRow?.description || '');
         setEditDomain(d.domain || '综合金融');
@@ -151,7 +157,7 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
     return () => {
       cancelled = true;
     };
-  }, [selectedName, tables, onToast]);
+  }, [selectedName, onToast]);
 
   const loadTemplate = async () => {
     try {
@@ -168,19 +174,25 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
   };
 
   useEffect(() => {
-    if (mode === 'yaml' && !yamlText) {
+    if (mode === 'yaml' && !yamlText && !templateLoadedRef.current) {
+      templateLoadedRef.current = true;
       loadTemplate();
     }
   }, [mode, yamlText]);
 
-  // Auto-run diff when version selectors change on versions tab
+  // Auto-run diff when version selectors change on versions tab (stale-request guarded)
   useEffect(() => {
-    if (mode !== 'versions' || !fromVerId || !toVerId || fromVerId === toVerId) return;
+    if (mode !== 'versions') return;
+    if (!fromVerId || !toVerId || fromVerId === toVerId) {
+      setDiffResult(null);
+      return;
+    }
+    const reqId = ++diffReqRef.current;
     api
       .adminYamlDiff(fromVerId, toVerId)
-      .then((d) => setDiffResult(d))
-      .catch(() => {});
-  }, [mode, fromVerId, toVerId]);
+      .then((d) => { if (diffReqRef.current === reqId) setDiffResult(d); })
+      .catch((e) => { if (diffReqRef.current === reqId) onToast((e as Error).message || '版本对比失败', 'err'); });
+  }, [mode, fromVerId, toVerId, onToast]);
 
   const filteredTables = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -245,7 +257,7 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
       setDeployResult(res);
       setChecks(res.checks);
       setWarnings(res.warnings);
-      setYamlValid(true);
+      setYamlValid(res.checks.every((c) => c.ok) && res.warnings.length === 0);
       onToast(
         `知识库「${res.kb_name}」热部署成功并生成版本快照！已动态生效 ${res.tables_deployed} 张表、${res.metrics_deployed} 个指标`,
         'ok',
@@ -504,7 +516,7 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
               <textarea
                 className="adm-yaml-textarea"
                 value={yamlText}
-                onChange={(e) => setYamlText(e.target.value)}
+                onChange={(e) => { setYamlText(e.target.value); setYamlValid(null); setDeployResult(null); }}
                 spellCheck={false}
                 placeholder="在此粘贴或上传 YAML 语义配置…"
               />
@@ -678,7 +690,7 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
                 </label>
               </div>
 
-              <div className="adm-diff-box">
+              <div className="adm-diff-box ob-diff-box">
                 {diffResult && diffResult.diff.length > 0 ? (
                   diffResult.diff.map((line, idx) => {
                     const cls =
@@ -693,7 +705,10 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
                               : 'ctx';
                     return (
                       <div key={idx} className={`diff-line ${cls}`}>
-                        {line || ' '}
+                        <span className="diff-ln num" aria-hidden="true">
+                          {idx + 1}
+                        </span>
+                        <span className="diff-code">{line || ' '}</span>
                       </div>
                     );
                   })

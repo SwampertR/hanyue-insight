@@ -29,6 +29,7 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
   const [metricCode, setMetricCode] = useState('');
   const [category, setCategory] = useState('高频问数');
   const [pinned, setPinned] = useState(true);
+  const [addingFaq, setAddingFaq] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -46,7 +47,8 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
 
   const handleAddFaq = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!question.trim()) return;
+    if (addingFaq || !question.trim()) return;
+    setAddingFaq(true);
     try {
       await api.adminUpsertFaq({
         question: question.trim(),
@@ -62,6 +64,8 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
       onFaqRefresh?.();
     } catch (err) {
       onToast((err as Error).message || '保存 FAQ 失败', 'err');
+    } finally {
+      setAddingFaq(false);
     }
   };
 
@@ -128,7 +132,7 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
           <p>动态编排首页高频金融问数榜单，追踪每条回答的 👍/👎 满意度与问题标签，支持一键将优质问答沉淀为标准 FAQ。</p>
         </div>
         <div className="adm-eval-badges">
-          <span className="adm-pill accent">在线 FAQ {faqs.length} 条</span>
+          <span className="adm-pill accent">在线 FAQ {faqs.filter((f) => Boolean(f.enabled)).length} 条</span>
           <span className="adm-pill pos">回答好评率 {helpfulRate}%</span>
         </div>
       </div>
@@ -166,8 +170,8 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
             <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
             <span>置顶</span>
           </label>
-          <button type="submit" className="adm-btn primary">
-            <Plus size={14} /> 发布 FAQ
+          <button type="submit" className="adm-btn primary" disabled={addingFaq}>
+            <Plus size={14} /> {addingFaq ? '发布中…' : '发布 FAQ'}
           </button>
         </form>
 

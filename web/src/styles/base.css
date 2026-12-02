@@ -91,7 +91,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  background: #030712;
+  background: var(--ob-0);
   color: var(--ws-ink);
   overflow: hidden;
 }
@@ -118,14 +118,19 @@ button:disabled {
 }
 
 /* Tabular numerals everywhere numbers matter */
+.num,
 .kpi-val,
 .kpi-delta,
 .tel-v,
 .hud-coord,
 .data-table td.num,
 .data-table th.num,
+td.num,
+th.num,
 .trace-summary b,
-.sb-badge {
+.sb-badge,
+.adm-kpi-val strong,
+.kb-kpi strong {
   font-variant-numeric: tabular-nums;
 }
 
@@ -184,20 +189,28 @@ button:disabled {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.28);
+  background: rgba(148, 197, 255, 0.16);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.45);
+  background: rgba(94, 234, 212, 0.34);
+}
+
+:root:not([data-theme='dark']) ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+
+:root:not([data-theme='dark']) ::-webkit-scrollbar-thumb:hover {
+  background: rgba(2, 132, 199, 0.36);
 }
 
 /* SQL syntax tokens */
-.tk-k { color: #7dd3fc; font-weight: 600; }
+.tk-k { color: #5EEAD4; font-weight: 600; }
 .tk-f { color: #c4b5fd; }
 .tk-s { color: #86efac; }
-.tk-n { color: #fcd34d; }
-.tk-c { color: #64748b; font-style: italic; }
+.tk-n { color: #F5B74F; }
+.tk-c { color: #7D8FA7; font-style: italic; }
 .tk-i { color: #e2e8f0; }
 .tk-p { color: #94a3b8; }
 

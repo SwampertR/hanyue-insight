@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
   Bookmark,
@@ -10,7 +11,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { DEMO_METRICS, DEMO_TABLES } from '../data/demo';
 import type {
@@ -22,6 +24,8 @@ import type {
   SchemaColumn,
   SchemaTableItem,
 } from '../types';
+import { OB_EASE, useReducedMotionSafe } from '../ui/motion';
+import { SpotlightSurface } from '../ui/SpotlightSurface';
 
 interface Props {
   view: 'metrics' | 'dictionary';
@@ -52,6 +56,7 @@ export function CatalogView({
   onToast,
   onRequestSubmitted,
 }: Props) {
+  const reducedMotion = useReducedMotionSafe();
   const [query, setQuery] = useState('');
   const [domainFilter, setDomainFilter] = useState('全部');
   const [expandedCols, setExpandedCols] = useState<Record<string, SchemaColumn[]>>({});
@@ -61,6 +66,15 @@ export function CatalogView({
   const [reqTarget, setReqTarget] = useState<string | null>(null);
   const [reqReason, setReqReason] = useState('');
   const [submittingReq, setSubmittingReq] = useState(false);
+
+  useEffect(() => {
+    if (!reqTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submittingReq) setReqTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reqTarget, submittingReq]);
 
   const q = query.trim().toLowerCase();
 
@@ -79,7 +93,7 @@ export function CatalogView({
 
   const handleRequestClick = (tableName: string) => {
     if (mode === 'demo' || account.role === 'guest') {
-      onToast('游客模式仅支持只读体验。请注册/登录账号后提交表权限申请，由管理员 yuehan 审批。', 'warn');
+      onToast('游客模式仅支持只读体验。请注册/登录账号后提交表权限申请，由系统管理员审批。', 'warn');
       return;
     }
     setReqTarget(tableName);
@@ -96,7 +110,7 @@ export function CatalogView({
         target_value: reqTarget,
         reason: reqReason.trim() || `申请访问表 ${reqTarget}`,
       });
-      onToast(res.message || '权限申请已提交，等待管理员 yuehan 审批', 'ok');
+      onToast(res.message || '权限申请已提交，等待管理员审批', 'ok');
       setReqTarget(null);
       setReqReason('');
       onRequestSubmitted?.();
@@ -141,7 +155,7 @@ export function CatalogView({
             </h3>
             <div className="fav-grid">
               {favorites.map((fav) => (
-                <div key={fav.id} className="fav-card">
+                <div key={fav.id} className="fav-card ob-surface">
                   <button type="button" className="fav-card-main" onClick={() => onAsk(fav.question)}>
                     <strong>{fav.title}</strong>
                     <span>{fav.question}</span>
@@ -159,22 +173,29 @@ export function CatalogView({
           <section className="catalog-section">
             <h3>生产数仓金融指标目录（{filteredLive.length}）</h3>
             <div className="metric-grid">
-              {filteredLive.map((m) => (
-                <div key={m.code} className="metric-card">
-                  <div className="metric-card-top">
-                    <strong>{m.name}</strong>
-                    <span className="metric-unit">{m.unit}</span>
-                  </div>
-                  <code>{m.code}</code>
-                  <p>{m.note || '按业务状态、币种与时间口径聚合。'}</p>
-                  <button
-                    type="button"
-                    className="metric-ask-btn"
-                    onClick={() => onAsk((m.snapshot ? '当前' : '最近30天') + m.name)}
-                  >
-                    查询该指标 <ArrowUpRight size={13} />
-                  </button>
-                </div>
+              {filteredLive.map((m, idx) => (
+                <motion.div
+                  key={m.code}
+                  initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.34, delay: Math.min(idx * 0.035, 0.35), ease: OB_EASE }}
+                >
+                  <SpotlightSurface scan gold={idx === 0} className="metric-card ob-metric-card">
+                    <div className="metric-card-top">
+                      <strong>{m.name}</strong>
+                      <span className="metric-unit">{m.unit}</span>
+                    </div>
+                    <code>{m.code}</code>
+                    <p>{m.note || '按业务状态、币种与时间口径聚合。'}</p>
+                    <button
+                      type="button"
+                      className="metric-ask-btn"
+                      onClick={() => onAsk((m.snapshot ? '当前' : '最近30天') + m.name)}
+                    >
+                      查询该指标 <ArrowUpRight size={13} />
+                    </button>
+                  </SpotlightSurface>
+                </motion.div>
               ))}
             </div>
           </section>
@@ -182,18 +203,25 @@ export function CatalogView({
           <section className="catalog-section">
             <h3>核心金融指标（演示语义层）</h3>
             <div className="metric-grid">
-              {filteredDemo.map((m) => (
-                <div key={m.code} className="metric-card">
-                  <div className="metric-card-top">
-                    <strong>{m.name}</strong>
-                    <span className="metric-unit">{m.unit}</span>
-                  </div>
-                  <code>{m.code}</code>
-                  <p>{m.desc}</p>
-                  <button type="button" className="metric-ask-btn" onClick={() => onAsk(m.scenario)}>
-                    立即分析 <ArrowUpRight size={13} />
-                  </button>
-                </div>
+              {filteredDemo.map((m, idx) => (
+                <motion.div
+                  key={m.code}
+                  initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.34, delay: Math.min(idx * 0.04, 0.32), ease: OB_EASE }}
+                >
+                  <SpotlightSurface scan gold={idx === 0} className="metric-card ob-metric-card">
+                    <div className="metric-card-top">
+                      <strong>{m.name}</strong>
+                      <span className="metric-unit">{m.unit}</span>
+                    </div>
+                    <code>{m.code}</code>
+                    <p>{m.desc}</p>
+                    <button type="button" className="metric-ask-btn" onClick={() => onAsk(m.scenario)}>
+                      立即分析 <ArrowUpRight size={13} />
+                    </button>
+                  </SpotlightSurface>
+                </motion.div>
               ))}
             </div>
           </section>
@@ -216,7 +244,7 @@ export function CatalogView({
           <span className="catalog-eyebrow">FINANCE DATA DICTIONARY & ACCESS CONTROL</span>
           <h2>金融数据字典与表权限视图</h2>
           <p>
-            透明展示底层 MySQL 生产表结构、动态热更新字段口径及所属权限组；未授权表支持在线发起申请，由管理员 <strong>yuehan</strong> 审批后即时生效。
+            透明展示底层 MySQL 生产表结构、动态热更新字段口径及所属权限组；未授权表支持在线发起申请，由系统管理员审批后即时生效。
           </p>
         </div>
         <label className="catalog-search">
@@ -346,43 +374,46 @@ export function CatalogView({
       )}
 
       {/* Permission Request Modal */}
-      {reqTarget && (
-        <div className="adm-modal-backdrop" onClick={() => setReqTarget(null)}>
-          <div className="adm-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="adm-modal-head">
-              <h3>
-                <KeyRound size={16} /> 申请数据表访问权限
-              </h3>
-              <button type="button" className="sb-icon-btn" onClick={() => setReqTarget(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <form onSubmit={handleSubmitRequest}>
-              <p className="adm-modal-sub">
-                申请访问生产表 <code>{reqTarget}</code>，提交后将进入超级管理员 <strong>yuehan</strong> 的审批队列，通过后即时生效。
-              </p>
-              <label className="adm-field">
-                <span>申请理由</span>
-                <textarea
-                  rows={3}
-                  value={reqReason}
-                  onChange={(e) => setReqReason(e.target.value)}
-                  placeholder="请简述您的金融分析用途…"
-                  required
-                />
-              </label>
-              <div className="adm-modal-actions">
-                <button type="button" className="adm-btn ghost" onClick={() => setReqTarget(null)}>
-                  取消
-                </button>
-                <button type="submit" className="adm-btn primary" disabled={submittingReq}>
-                  <Send size={13} /> {submittingReq ? '提交中…' : '提交审批'}
+      {reqTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="adm-modal-backdrop" role="dialog" aria-modal="true" aria-label="申请数据表访问权限" onClick={() => setReqTarget(null)}>
+            <div className="adm-modal ob-surface" onClick={(e) => e.stopPropagation()}>
+              <div className="adm-modal-head">
+                <h3>
+                  <KeyRound size={16} /> 申请数据表访问权限
+                </h3>
+                <button type="button" className="sb-icon-btn" onClick={() => setReqTarget(null)}>
+                  <X size={16} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form onSubmit={handleSubmitRequest}>
+                <p className="adm-modal-sub">
+                  申请访问生产表 <code>{reqTarget}</code>，提交后将进入系统管理员审批队列，通过后即时生效。
+                </p>
+                <label className="adm-field">
+                  <span>申请理由</span>
+                  <textarea
+                    rows={3}
+                    value={reqReason}
+                    onChange={(e) => setReqReason(e.target.value)}
+                    placeholder="请简述您的金融分析用途…"
+                    required
+                  />
+                </label>
+                <div className="adm-modal-actions">
+                  <button type="button" className="adm-btn ghost" onClick={() => setReqTarget(null)}>
+                    取消
+                  </button>
+                  <button type="submit" className="adm-btn primary" disabled={submittingReq}>
+                    <Send size={13} /> {submittingReq ? '提交中…' : '提交审批'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
