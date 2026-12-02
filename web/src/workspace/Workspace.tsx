@@ -914,7 +914,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
               const spark = INSPIRE_SPARKS[idx % INSPIRE_SPARKS.length];
               const isGold = idx === 0;
               const onTiltMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
-                if (reducedMotion) return;
+                if (reducedMotion || e.pointerType === 'touch') return;
                 const el = e.currentTarget;
                 const rect = el.getBoundingClientRect();
                 const px = (e.clientX - rect.left) / Math.max(1, rect.width);
@@ -1267,7 +1267,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
             </span>
             <button
               type="button"
-              className={`top-icon-btn ${focusMode ? 'is-active' : ''}`}
+              className={`top-icon-btn ws-focus-btn ${focusMode ? 'is-active' : ''}`}
               onClick={toggleFocusMode}
               title={focusMode ? '退出专注模式' : '开启专注模式'}
               aria-label={focusMode ? '退出专注模式' : '开启专注模式'}

@@ -236,6 +236,7 @@ export function AuthPage({ onAuthed }: Props) {
   };
 
   const onCardMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
     const card = e.currentTarget;
     const cx = e.clientX;
     const cy = e.clientY;
@@ -265,7 +266,7 @@ export function AuthPage({ onAuthed }: Props) {
   const busy = phase !== 'idle';
 
   const onCtaMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (reducedMotion || busy) return;
+    if (reducedMotion || busy || e.pointerType === 'touch') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const dx = e.clientX - (rect.left + rect.width / 2);
     const dy = e.clientY - (rect.top + rect.height / 2);

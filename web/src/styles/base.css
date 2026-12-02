@@ -223,3 +223,15 @@ th.num,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Mobile viewport & overflow safety (strictly <= 768px, zero desktop impact) */
+@media (max-width: 768px) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    max-width: 100vw;
+    overflow-x: hidden;
+    -webkit-text-size-adjust: 100%;
+  }
+}

@@ -77,6 +77,8 @@
   color: var(--ws-accent);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.16s ease, transform 0.16s ease;
 }
 
@@ -3054,14 +3056,7 @@
   border-color: rgba(2, 132, 199, 0.32);
   color: #0369a1;
 }
-@media (max-width: 640px) {
-  .kb-composer {
-    flex-wrap: wrap;
-  }
-  .kb-mcp-toggle {
-    order: 2;
-  }
-}
+/* Mobile kb-composer layout handled in unified <= 768px block at bottom of admin.css */
 
 /* ---------- 文件夹批量上传 & 并行 SSE 耗时监控 ---------- */
 .kb-upload-btns {
@@ -4213,4 +4208,405 @@
 :root:not([data-theme='dark']) .kb-route-badge.rbac {
   background: rgba(220, 38, 38, 0.1);
   color: #b91c1c;
+}
+
+/* ============================================================================
+ * Mobile Responsive Comprehensive Suite (strictly <= 768px, zero desktop impact)
+ * Covers Multi-Domain RAG Knowledge Hub + All 9 Admin Governance Modules
+ * ============================================================================ */
+@media (max-width: 768px) {
+  .admin-pill-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
+  .toast-stack {
+    top: 56px !important;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+
+  /* ---- Base Admin Governance Layout ---- */
+  .adm-page {
+    padding: 12px 10px calc(36px + env(safe-area-inset-bottom, 0px));
+    gap: 14px;
+  }
+  .adm-head {
+    gap: 10px;
+  }
+  .adm-head h2 {
+    font-size: 18px;
+    line-height: 1.3;
+  }
+  .adm-head p {
+    font-size: 12.5px;
+  }
+  .adm-head-actions {
+    width: 100%;
+  }
+  .adm-card {
+    padding: 14px 12px;
+    gap: 12px;
+    border-radius: 14px;
+  }
+  .adm-card-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .adm-card-head h3 {
+    font-size: 14.5px;
+  }
+  .adm-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 9px;
+  }
+  .adm-kpi {
+    padding: 12px;
+    gap: 4px;
+  }
+  .adm-kpi-val strong {
+    font-size: 22px;
+  }
+  .adm-seg {
+    display: flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .adm-seg::-webkit-scrollbar {
+    display: none;
+  }
+  .adm-seg button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .adm-inline-form input,
+  .adm-inline-form select,
+  .adm-inline-form input.w-sm,
+  .adm-col-input,
+  .lineage-search,
+  .adm-approve-bar input,
+  .fb-neg-submit input {
+    min-width: 0;
+    flex: 1 1 100%;
+    width: 100%;
+    font-size: 16px;
+  }
+  .adm-field input,
+  .adm-field select,
+  .adm-field textarea,
+  .adm-input,
+  .adm-textarea,
+  .adm-search input {
+    font-size: 16px;
+  }
+  .adm-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .adm-table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+  .adm-table th,
+  .adm-table td {
+    padding: 8px;
+    font-size: 12px;
+  }
+  .adm-lineage-canvas {
+    height: 340px;
+  }
+  .adm-lineage-inspector {
+    max-height: none;
+  }
+  .adm-modal-backdrop {
+    padding: 12px;
+  }
+  .adm-modal {
+    padding: 16px 14px;
+    max-height: 88dvh;
+    overflow-y: auto;
+  }
+  .adm-locked-card {
+    padding: 24px 16px;
+  }
+  .adm-locked-scope {
+    font-size: 11.5px;
+    padding: 8px 10px;
+  }
+
+  /* ---- Multi-Domain RAG Knowledge Hub (.kb-page) ---- */
+  .kb-page {
+    gap: 12px;
+  }
+  .kb-hero {
+    gap: 11px;
+  }
+  .kb-hero-top {
+    gap: 10px;
+  }
+  .kb-hero-title {
+    min-width: 0;
+    width: 100%;
+    gap: 10px;
+  }
+  .kb-emblem {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+  }
+  .kb-title-row {
+    gap: 6px;
+  }
+  .kb-title-row h2 {
+    font-size: 15.5px;
+    line-height: 1.35;
+  }
+  .kb-hero-title p {
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .kb-status-pill,
+  .kb-perm-pill {
+    font-size: 11px;
+    padding: 3px 8px;
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .kb-arch-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .kb-arch-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .kb-arch-chip {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 3px 9px;
+  }
+  .kb-kpi-row,
+  .kb-kpi-row.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 9px;
+  }
+  .kb-kpi,
+  .kb-kpi.ob-surface {
+    padding: 11px 12px;
+  }
+  .kb-kpi strong {
+    font-size: 20px;
+  }
+  .kb-kpi em {
+    font-size: 11px;
+  }
+  .kb-domain-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 8px 10px;
+    gap: 6px;
+    margin-bottom: 0;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .kb-domain-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .kb-domain-bar-label {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .kb-domain-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .kb-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .kb-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .kb-tab {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+  .kb-qa-bar {
+    gap: 8px;
+    padding-bottom: 8px;
+  }
+  .kb-qa-bar-left {
+    font-size: 12px;
+    line-height: 1.45;
+    align-items: flex-start;
+  }
+  .kb-qa-bar-left svg {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .kb-turns {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+    gap: 14px;
+  }
+  .kb-q-bubble {
+    max-width: 92%;
+    font-size: 13.5px;
+    padding: 9px 13px;
+  }
+  .kb-ans-card {
+    padding: 12px 13px;
+  }
+  .kb-pipe-box,
+  .ob-pipe-box {
+    padding: 10px 11px;
+  }
+  .kb-pipe-conn {
+    width: 10px;
+    margin: 0 2px;
+  }
+  .kb-pipe-step {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+  /* Knowledge Base Q&A Composer: Row 1 full-width input, Row 2 MCP toggle (left) + Submit CTA (right) */
+  .kb-composer {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 10px;
+  }
+  .kb-composer input {
+    order: 1;
+    flex: 1 0 100%;
+    width: 100%;
+    height: 44px;
+    padding: 0 13px;
+    font-size: 16px;
+  }
+  .kb-composer .kb-mcp-toggle {
+    order: 2;
+    height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .kb-composer button[type='submit'] {
+    order: 3;
+    margin-left: auto;
+    height: 38px;
+    padding: 0 14px;
+  }
+  .kb-inline-faq-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .kb-inline-faq-row::-webkit-scrollbar {
+    display: none;
+  }
+  .kb-inline-faq-row > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .kb-filter-select,
+  .kb-search-input,
+  .kb-module-input,
+  .kb-target-left,
+  .kb-lock-banner-left,
+  .kb-kg-search {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  .kb-target-controls {
+    width: 100%;
+  }
+  .kb-target-controls > * {
+    width: 100%;
+  }
+  .kb-dropzone {
+    padding: 22px 14px;
+  }
+  .kb-kg-canvas-wrap {
+    min-height: 340px;
+  }
+  .kb-kg-canvas,
+  .graph3d-shell {
+    height: 340px;
+    min-height: 340px;
+  }
+  .kb-kg-drawer {
+    max-height: none;
+  }
+  .kb-kg-drawer-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
+/* Mobile Knowledge Hub hero full-width polish */
+@media (max-width: 768px) {
+  .kb-hero {
+    padding: 14px;
+  }
+  .kb-hero-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .kb-hero-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
+  }
+  .kb-emblem {
+    display: none;
+  }
+  .kb-hero-title > div {
+    width: 100%;
+    min-width: 0;
+  }
+  .kb-title-row {
+    gap: 6px;
+  }
+  .kb-title-row h2 {
+    font-size: 16px;
+    line-height: 1.35;
+    width: 100%;
+  }
+  .kb-status-pill,
+  .kb-perm-pill {
+    font-size: 11px;
+    padding: 3px 9px;
+    line-height: 1.35;
+  }
+  .kb-hero p {
+    font-size: 12.5px;
+    line-height: 1.55;
+    margin-top: 6px;
+  }
+  .kb-hero-top > .adm-btn {
+    align-self: flex-start;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
 }
