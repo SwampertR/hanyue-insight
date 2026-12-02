@@ -308,7 +308,7 @@ export function AdminSecurity({ onToast }: Props) {
             <tbody>
               {(data?.audit_logs ?? []).map((a) => (
                 <tr key={a.id}>
-                  <td className="mono">{a.created_at.slice(5)}</td>
+                  <td className="mono">{(a.created_at || '').slice(5) || '—'}</td>
                   <td><strong>{a.actor}</strong></td>
                   <td>
                     <span className={`adm-pill ${a.action.includes('rollback') ? 'warn' : a.action.includes('security') ? 'pos' : 'accent'}`}>

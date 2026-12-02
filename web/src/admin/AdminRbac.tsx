@@ -199,7 +199,7 @@ export function AdminRbac({ onToast, onProfileRefresh }: Props) {
                   <td>
                     <div className="adm-cell-title">
                       <strong>{r.username}</strong>
-                      <span>{r.created_at.slice(5, 16)}</span>
+                      <span>{(r.created_at || '').slice(5, 16) || '—'}</span>
                     </div>
                   </td>
                   <td>

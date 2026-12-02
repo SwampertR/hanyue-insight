@@ -4610,3 +4610,27 @@
     font-size: 12px;
   }
 }
+
+/* Mobile FAQ checkbox, table min-width & seg polish */
+.adm-check-inline {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .adm-table {
+    min-width: 560px;
+  }
+  .adm-table th,
+  .adm-table td {
+    white-space: nowrap;
+  }
+  .adm-table td:first-child {
+    white-space: normal;
+    min-width: 150px;
+  }
+  .adm-seg button {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}

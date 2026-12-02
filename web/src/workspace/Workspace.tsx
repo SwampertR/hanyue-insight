@@ -33,6 +33,7 @@ import { AdminSecurity } from '../admin/AdminSecurity';
 import { AdminSqlSandbox } from '../admin/AdminSqlSandbox';
 import { ApiError, api, askStream } from '../api';
 import { BrandMark } from '../components/BrandMark';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { DEMO_SCENARIOS, matchDemo } from '../data/demo';
 import { adaptLive } from '../data/live';
 import { greeting, load, save, sleep, uid } from '../lib/format';
@@ -1294,7 +1295,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
             animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
             transition={{ duration: reducedMotion ? 0 : 0.48, delay: reducedMotion ? 0 : 0.24, ease: OB_EASE }}
           >
-            {renderMainContent()}
+            <ErrorBoundary scope={tabTitle(tab, activeSession.title)} resetKey={tab} onReset={() => setTab('chat')}>{renderMainContent()}</ErrorBoundary>
           </motion.div>
 
           {tab === 'chat' && !isWelcome && (

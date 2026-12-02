@@ -185,7 +185,7 @@ export function AdminJobs({ onToast }: Props) {
             <tbody>
               {runs.map((r) => (
                 <tr key={r.id}>
-                  <td className="mono">{r.created_at.slice(5)}</td>
+                  <td className="mono">{(r.created_at || '').slice(5) || '—'}</td>
                   <td><code>{r.job_code}</code></td>
                   <td><span className="adm-pill neutral">{r.triggered_by}</span></td>
                   <td>

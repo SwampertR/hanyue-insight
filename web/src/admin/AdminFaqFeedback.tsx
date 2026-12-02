@@ -193,7 +193,7 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
                   <td>
                     <div className="adm-cell-title">
                       <strong>{item.question}</strong>
-                      <span>更新于 {item.updated_at.slice(5, 16)} · {item.created_by}</span>
+                      <span>更新于 {(item.updated_at || '').slice(5, 16) || '—'} · {item.created_by || 'system'}</span>
                     </div>
                   </td>
                   <td><code>{item.metric_code || 'AUTO'}</code></td>
@@ -265,7 +265,7 @@ export function AdminFaqFeedback({ metrics, onAsk, onToast, onFaqRefresh }: Prop
             <tbody>
               {filteredFeedbacks.map((fb) => (
                 <tr key={fb.id}>
-                  <td className="mono">{fb.created_at.slice(5)}</td>
+                  <td className="mono">{(fb.created_at || '').slice(5) || '—'}</td>
                   <td><strong>{fb.username}</strong></td>
                   <td>
                     <div className="adm-cell-title">

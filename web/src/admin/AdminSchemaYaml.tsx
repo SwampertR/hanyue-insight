@@ -351,7 +351,14 @@ export function AdminSchemaYaml({ onToast, onCatalogRefresh, draftYaml, onDraftC
                   key={t.name}
                   type="button"
                   className={`adm-tbl-row ${t.name === selectedName ? 'on' : ''}`}
-                  onClick={() => setSelectedName(t.name)}
+                  onClick={() => {
+                    setSelectedName(t.name);
+                    if (window.innerWidth <= 768) {
+                      requestAnimationFrame(() => {
+                        document.querySelector('.adm-schema-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      });
+                    }
+                  }}
                 >
                   <div className="adm-tbl-row-top">
                     <code>{t.name}</code>

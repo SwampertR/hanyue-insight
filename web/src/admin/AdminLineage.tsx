@@ -66,7 +66,7 @@ export function AdminLineage({ theme, onToast }: Props) {
   }, [load]);
 
   const filteredLinks = useMemo(() => {
-    if (!data) return [];
+    if (!data || !Array.isArray(data.links)) return [];
     return data.links.filter((l) => {
       if (l.kind === 'fk' && !showFk) return false;
       if (l.kind === 'metric' && !showMetric) return false;
@@ -76,7 +76,7 @@ export function AdminLineage({ theme, onToast }: Props) {
   }, [data, showFk, showMetric, showRbac]);
 
   const nodes3D = useMemo<Graph3DNode[]>(() => {
-    if (!data) return [];
+    if (!data || !Array.isArray(data.nodes)) return [];
     const palette = theme === 'dark' ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
     return data.nodes.map((n) => ({
       id: n.id,
@@ -84,9 +84,9 @@ export function AdminLineage({ theme, onToast }: Props) {
       category: n.category,
       size: n.symbolSize,
       color: palette[n.category] ?? '#38BDF8',
-      subtitle: n.meta.display_name
+      subtitle: n.meta?.display_name
         ? `${n.meta.display_name} · ${n.meta.domain ?? n.meta.type ?? ''}`
-        : String(n.meta.type ?? ''),
+        : String(n.meta?.type ?? ''),
     }));
   }, [data, theme]);
 
