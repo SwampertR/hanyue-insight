@@ -24,11 +24,13 @@ web/dist/
 web/*.tsbuildinfo
 .vite/
 
-# Local Databases & Runtime Data
+# Local Databases & Runtime Data (keep sanitized metadata.json tracked)
 *.sqlite
 *.sqlite3
 *.db
-data/
+*.sql
+backend/data/*
+!backend/data/metadata.json
 logs/
 *.log
 

@@ -1,4 +1,4 @@
-"""Unit tests for Hanyue Insight semantic compiler, SQL guardrails, PII masking, and dialect adapter.
+"""Unit tests for Hanyue Insight semantic compiler, SQL guardrails, PII masking, dialect adapter, and synthetic seed DB.
 
 Run via:
   python -m unittest discover -s tests -v
@@ -8,18 +8,26 @@ or:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
+from app.catalog import METRICS  # noqa: E402
 from app.compiler import compile_query  # noqa: E402
+from app.database import execute  # noqa: E402
 from app.gov_mysql import translate_sql_for_mysql  # noqa: E402
-from app.governance_ext import FORBIDDEN_SQL_RE, apply_mask  # noqa: E402
-from app.planner import Clarification, business_today, faq_plan, rules, validate_plan  # noqa: E402
+from app.governance_ext import FORBIDDEN_SQL_RE, SQL_PRESETS, apply_mask  # noqa: E402
+from app.planner import Clarification, Plan, business_today, faq_plan, rules, validate_plan  # noqa: E402
+from app import settings  # noqa: E402
+import seed_demo_data  # noqa: E402
 
 
 class TestSemanticCompilerAndPlanner(unittest.TestCase):
@@ -92,6 +100,43 @@ class TestPiiMaskingAndMysqlDialect(unittest.TestCase):
         self.assertIn("GREATEST(", translated)
         self.assertNotIn("INSERT OR IGNORE", translated)
         self.assertEqual(translated.count("%s"), 2)
+
+
+class TestSyntheticDemoDatabase(unittest.TestCase):
+    def test_seed_generator_supports_all_catalog_metrics_and_presets(self) -> None:
+        today = date.today()
+        dataset = seed_demo_data.generate_dataset(today)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "demo_finance.sqlite3"
+            seed_demo_data.write_sqlite(db_path, dataset)
+
+            old_backend = settings.DATA_BACKEND
+            old_sqlite_path = settings.SQLITE_PATH
+            try:
+                settings.DATA_BACKEND = "sqlite"
+                settings.SQLITE_PATH = db_path
+
+                for code in METRICS:
+                    plan = validate_plan(Plan(metric=code, parser="rules"), today)
+                    compiled = compile_query(plan, "sqlite", as_of=today)
+                    items = compiled if isinstance(compiled, list) else [compiled]
+                    for sql, params in items:
+                        rows = execute(sql, params)
+                        self.assertTrue(rows and rows[0]["value"] is not None, f"Empty/NULL value for {code}")
+
+                trend_plan = validate_plan(
+                    Plan(metric="WEALTH_AUM", mode="trend", dimension="day", start=today - timedelta(days=30), end=today, parser="rules"),
+                    today,
+                )
+                tsql, tparams = compile_query(trend_plan, "sqlite", as_of=today)
+                self.assertGreaterEqual(len(execute(tsql, tparams)), 25)
+
+                for preset in SQL_PRESETS:
+                    rows = execute(preset["sql"])
+                    self.assertGreater(len(rows), 0, f"Empty rows for preset {preset['id']}")
+            finally:
+                settings.DATA_BACKEND = old_backend
+                settings.SQLITE_PATH = old_sqlite_path
 
 
 if __name__ == "__main__":

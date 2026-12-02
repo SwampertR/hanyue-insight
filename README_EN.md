@@ -128,6 +128,8 @@ python -m unittest discover -s tests -v
 
 ## Quick Start (Docker Compose)
 
+> **Synthetic Demo Data (One-Command Setup):** Run `python scripts/seed_demo_data.py` to generate 29 synthetic banking tables (~3,000 privacy-safe rows) covering all 38 semantic metrics and 5 SQL Sandbox presets in `backend/data/demo_finance.sqlite3` (or add `--export-mysql backend/data/demo_finance_mysql.sql` for MySQL 8.0).
+
 ```bash
 git clone https://github.com/SwampertR/hanyue-insight.git
 cd hanyue-insight

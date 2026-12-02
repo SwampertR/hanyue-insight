@@ -136,6 +136,18 @@ python -m unittest discover -s tests -v
 
 ## 3 分钟快速启动（Docker Compose）
 
+### 0. 一键生成学习/演示用金融模拟数据（SQLite & MySQL 均支持）
+
+仓库内置零依赖的纯合成脱敏造数脚本 [`scripts/seed_demo_data.py`](scripts/seed_demo_data.py) 与元数据字典 [`backend/data/metadata.json`](backend/data/metadata.json)，1 秒即可生成 **29 张金融业务表 + ~3,000 条虚拟数据**（覆盖全部 38 个语义指标、90 天趋势快照与 5 个 SQL 沙箱预设，100% 脱敏且无需私有库）：
+
+```bash
+# 生成 SQLite 本地演示库（backend/data/demo_finance.sqlite3）
+python scripts/seed_demo_data.py
+
+# 如使用 MySQL 8.0 / Docker Compose，可额外导出标准建表与插入 SQL
+python scripts/seed_demo_data.py --export-mysql backend/data/demo_finance_mysql.sql
+```
+
 ### 1. 克隆项目并配置环境变量
 
 ```bash

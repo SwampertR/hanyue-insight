@@ -1,0 +1,1175 @@
+{
+  "version": "2.0.0",
+  "synthetic": true,
+  "tables": [
+    {
+      "name": "dim_branch",
+      "description": "机构网点维度表，维护总行、分行与支行的层级归属关系",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "机构主键 ID"
+        },
+        {
+          "name": "parent_id",
+          "type": "INTEGER",
+          "description": "上级机构 ID"
+        },
+        {
+          "name": "branch_code",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "机构编码"
+        },
+        {
+          "name": "branch_name",
+          "type": "VARCHAR(128) NOT NULL",
+          "description": "机构名称"
+        },
+        {
+          "name": "branch_level",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "机构层级 (all/hq/branch/sub_branch)"
+        }
+      ]
+    },
+    {
+      "name": "dim_channel",
+      "description": "业务渠道维度表，维护手机银行、网银、柜面及开放平台渠道",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "渠道主键 ID"
+        },
+        {
+          "name": "channel_code",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "渠道编码"
+        },
+        {
+          "name": "channel_name",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "渠道名称"
+        }
+      ]
+    },
+    {
+      "name": "dim_risk_level",
+      "description": "风险等级维度表，维护客户与理财产品的 R1-R5 风险等级",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "风险等级 ID"
+        },
+        {
+          "name": "risk_level_code",
+          "type": "VARCHAR(16) NOT NULL",
+          "description": "风险编码"
+        },
+        {
+          "name": "risk_level_name",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "风险等级名称"
+        }
+      ]
+    },
+    {
+      "name": "dim_employee",
+      "description": "员工维度表，维护客户经理与催收坐席工号及所属机构",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "员工 ID"
+        },
+        {
+          "name": "employee_no",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "员工工号"
+        },
+        {
+          "name": "employee_name",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "员工姓名（脱敏合成）"
+        },
+        {
+          "name": "branch_id",
+          "type": "INTEGER NOT NULL",
+          "description": "所属机构 ID"
+        }
+      ]
+    },
+    {
+      "name": "customer",
+      "description": "客户主档表，维护个人与企业客户的基础开户、状态与风险等级信息",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "客户 ID"
+        },
+        {
+          "name": "customer_no",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "客户编号"
+        },
+        {
+          "name": "customer_name",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "客户姓名（合成）"
+        },
+        {
+          "name": "customer_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "客户类型 (personal/corporate)"
+        },
+        {
+          "name": "customer_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "客户状态 (normal/active/restricted/closed)"
+        },
+        {
+          "name": "branch_id",
+          "type": "INTEGER NOT NULL",
+          "description": "归属机构 ID"
+        },
+        {
+          "name": "register_channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "注册渠道 ID"
+        },
+        {
+          "name": "risk_level_id",
+          "type": "INTEGER NOT NULL",
+          "description": "风险等级 ID"
+        },
+        {
+          "name": "opened_at",
+          "type": "DATETIME NOT NULL",
+          "description": "开户时间"
+        }
+      ]
+    },
+    {
+      "name": "customer_kyc",
+      "description": "客户 KYC 实名认证记录表，维护客户身份核验与审批状态",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "KYC 记录 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "kyc_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "审核状态 (approved/pending/rejected)"
+        },
+        {
+          "name": "verified_at",
+          "type": "DATETIME NOT NULL",
+          "description": "核验时间"
+        }
+      ]
+    },
+    {
+      "name": "bank_account",
+      "description": "银行账户主表，维护客户储蓄/结算账户余额、可用金额及冻结金额",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "账户 ID"
+        },
+        {
+          "name": "account_no",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "脱敏账号"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "branch_id",
+          "type": "INTEGER NOT NULL",
+          "description": "开户机构 ID"
+        },
+        {
+          "name": "open_channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "开户渠道 ID"
+        },
+        {
+          "name": "account_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "账户类型 (debit/settlement/wealth)"
+        },
+        {
+          "name": "account_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "账户状态 (normal/active/frozen/closed)"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种 (CNY)"
+        },
+        {
+          "name": "balance_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "账户总余额"
+        },
+        {
+          "name": "available_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "可用余额"
+        },
+        {
+          "name": "frozen_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "冻结金额"
+        },
+        {
+          "name": "opened_at",
+          "type": "DATETIME NOT NULL",
+          "description": "开户时间"
+        }
+      ]
+    },
+    {
+      "name": "account_transaction",
+      "description": "账户交易流水表，维护转账、消费、放款及还款交易明细与对手方信息",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "交易 ID"
+        },
+        {
+          "name": "transaction_no",
+          "type": "VARCHAR(40) NOT NULL",
+          "description": "交易流水号"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "from_account_id",
+          "type": "INTEGER",
+          "description": "付款账户 ID"
+        },
+        {
+          "name": "to_account_id",
+          "type": "INTEGER",
+          "description": "收款账户 ID"
+        },
+        {
+          "name": "channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "交易渠道 ID"
+        },
+        {
+          "name": "counterparty_name",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "对手方名称（合成）"
+        },
+        {
+          "name": "counterparty_account_no",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "对手方账号（合成）"
+        },
+        {
+          "name": "transaction_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "交易类型 (transfer/payment/disburse/repay)"
+        },
+        {
+          "name": "transaction_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "交易金额"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "transaction_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "交易状态 (success/failed/reversed)"
+        },
+        {
+          "name": "transaction_at",
+          "type": "DATETIME NOT NULL",
+          "description": "交易时间"
+        }
+      ]
+    },
+    {
+      "name": "wealth_product",
+      "description": "理财产品主数据表，维护固收、净值型、结构性理财产品及风险等级",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "产品 ID"
+        },
+        {
+          "name": "product_code",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "产品编码"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(128) NOT NULL",
+          "description": "产品名称"
+        },
+        {
+          "name": "product_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "产品类型 (fixed_income/nav/structured)"
+        },
+        {
+          "name": "risk_level_id",
+          "type": "INTEGER NOT NULL",
+          "description": "产品风险等级 ID"
+        },
+        {
+          "name": "product_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "产品状态 (on_sale/closed)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "上架时间"
+        }
+      ]
+    },
+    {
+      "name": "wealth_order",
+      "description": "理财申购与赎回订单表，记录已确认的理财交易金额",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "订单 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "account_id",
+          "type": "INTEGER NOT NULL",
+          "description": "扣款账户 ID"
+        },
+        {
+          "name": "channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "下单渠道 ID"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER NOT NULL",
+          "description": "理财产品 ID"
+        },
+        {
+          "name": "order_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "订单类型 (purchase/redeem)"
+        },
+        {
+          "name": "order_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "订单状态 (confirmed/pending/cancelled)"
+        },
+        {
+          "name": "confirmed_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "确认金额"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "confirmed_at",
+          "type": "DATETIME NOT NULL",
+          "description": "确认时间"
+        }
+      ]
+    },
+    {
+      "name": "wealth_position",
+      "description": "客户理财持仓快照表，记录当前有效持仓市值（AUM）",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "持仓 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "account_id",
+          "type": "INTEGER NOT NULL",
+          "description": "账户 ID"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER NOT NULL",
+          "description": "理财产品 ID"
+        },
+        {
+          "name": "position_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "持仓状态 (active/redeemed)"
+        },
+        {
+          "name": "market_value_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "持仓市值"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "建仓时间"
+        }
+      ]
+    },
+    {
+      "name": "loan_product",
+      "description": "信贷产品主表，维护消费贷、经营贷、按揭贷等产品分类",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "贷款产品 ID"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(128) NOT NULL",
+          "description": "贷款产品名称"
+        },
+        {
+          "name": "loan_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "贷款类型 (consumer/sme/mortgage)"
+        }
+      ]
+    },
+    {
+      "name": "loan_application",
+      "description": "贷款申请表，记录客户申贷提交、审批通过与拒绝状态",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "申请 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "进件渠道 ID"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER NOT NULL",
+          "description": "贷款产品 ID"
+        },
+        {
+          "name": "application_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "审批状态 (approved/rejected/pending)"
+        },
+        {
+          "name": "submitted_at",
+          "type": "DATETIME NOT NULL",
+          "description": "提交时间"
+        }
+      ]
+    },
+    {
+      "name": "loan_contract",
+      "description": "贷款合同主表，维护在贷未偿本金、执行年利率与合同生命周期状态",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "合同 ID"
+        },
+        {
+          "name": "contract_no",
+          "type": "VARCHAR(40) NOT NULL",
+          "description": "合同编号"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "repayment_account_id",
+          "type": "INTEGER NOT NULL",
+          "description": "还款账户 ID"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER NOT NULL",
+          "description": "贷款产品 ID"
+        },
+        {
+          "name": "principal_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "合同放款本金"
+        },
+        {
+          "name": "outstanding_principal_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "当前未偿本金"
+        },
+        {
+          "name": "annual_interest_rate",
+          "type": "DECIMAL(8,5) NOT NULL",
+          "description": "合同年利率（小数，如 0.0685）"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "contract_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "合同状态 (disbursed/repaying/overdue/settled)"
+        },
+        {
+          "name": "disbursed_at",
+          "type": "DATETIME NOT NULL",
+          "description": "放款时间"
+        }
+      ]
+    },
+    {
+      "name": "loan_disbursement",
+      "description": "贷款放款明细表，关联贷款合同与放款资金交易流水",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "放款 ID"
+        },
+        {
+          "name": "contract_id",
+          "type": "INTEGER NOT NULL",
+          "description": "贷款合同 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "account_id",
+          "type": "INTEGER NOT NULL",
+          "description": "收款账户 ID"
+        },
+        {
+          "name": "transaction_id",
+          "type": "INTEGER NOT NULL",
+          "description": "交易流水 ID"
+        },
+        {
+          "name": "disbursement_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "放款金额"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "disbursement_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "放款状态 (success/failed)"
+        },
+        {
+          "name": "disbursed_at",
+          "type": "DATETIME NOT NULL",
+          "description": "放款时间"
+        }
+      ]
+    },
+    {
+      "name": "repayment_record",
+      "description": "贷款还款记录表，记录正常还款、提前还款与冲正交易",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "还款 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "account_id",
+          "type": "INTEGER NOT NULL",
+          "description": "还款账户 ID"
+        },
+        {
+          "name": "transaction_id",
+          "type": "INTEGER NOT NULL",
+          "description": "交易流水 ID"
+        },
+        {
+          "name": "repayment_type",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "还款类型 (normal/early/reversal)"
+        },
+        {
+          "name": "repayment_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "还款状态 (success/reversed/failed)"
+        },
+        {
+          "name": "repayment_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "还款金额"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "repaid_at",
+          "type": "DATETIME NOT NULL",
+          "description": "入账时间"
+        }
+      ]
+    },
+    {
+      "name": "repayment_allocation",
+      "description": "还款冲销分摊表，记录每笔还款冲抵各期账单的本金明细",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "分摊 ID"
+        },
+        {
+          "name": "repayment_id",
+          "type": "INTEGER NOT NULL",
+          "description": "还款记录 ID"
+        },
+        {
+          "name": "bill_id",
+          "type": "INTEGER NOT NULL",
+          "description": "账单 ID"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "principal_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "冲抵本金"
+        }
+      ]
+    },
+    {
+      "name": "overdue_record",
+      "description": "贷款逾期台账表，维护 M1-M4+ 逾期阶段、逾期本金与罚息明细",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "逾期记录 ID"
+        },
+        {
+          "name": "bill_id",
+          "type": "INTEGER NOT NULL",
+          "description": "关联账单 ID"
+        },
+        {
+          "name": "contract_id",
+          "type": "INTEGER NOT NULL",
+          "description": "贷款合同 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "overdue_level",
+          "type": "VARCHAR(16) NOT NULL",
+          "description": "逾期阶段 (m1/m2/m3/m4_plus)"
+        },
+        {
+          "name": "overdue_days",
+          "type": "INTEGER NOT NULL",
+          "description": "逾期天数"
+        },
+        {
+          "name": "overdue_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "逾期状态 (active/partially_settled/settled)"
+        },
+        {
+          "name": "overdue_principal_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "逾期本金"
+        },
+        {
+          "name": "penalty_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "逾期罚息"
+        },
+        {
+          "name": "outstanding_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "未结清总金额"
+        },
+        {
+          "name": "paid_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "已还金额"
+        },
+        {
+          "name": "reduced_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "减免金额"
+        },
+        {
+          "name": "written_off_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "核销金额"
+        },
+        {
+          "name": "restructured_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "重组金额"
+        },
+        {
+          "name": "overdue_start_date",
+          "type": "DATE NOT NULL",
+          "description": "逾期起始日期"
+        }
+      ]
+    },
+    {
+      "name": "risk_rule",
+      "description": "风控规则库表，维护反欺诈、授信准入与交易异常规则名称",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "规则 ID"
+        },
+        {
+          "name": "rule_code",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "规则编码"
+        },
+        {
+          "name": "rule_name",
+          "type": "VARCHAR(128) NOT NULL",
+          "description": "规则名称"
+        }
+      ]
+    },
+    {
+      "name": "risk_event",
+      "description": "实时风控预警事件表，记录风险评分、决策动作与命中原因",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "事件 ID"
+        },
+        {
+          "name": "event_no",
+          "type": "VARCHAR(40) NOT NULL",
+          "description": "事件编号"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "risk_level_id",
+          "type": "INTEGER NOT NULL",
+          "description": "风险等级 ID"
+        },
+        {
+          "name": "event_type",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "事件类型"
+        },
+        {
+          "name": "event_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "事件状态 (open/reviewed/closed)"
+        },
+        {
+          "name": "risk_score",
+          "type": "INTEGER NOT NULL",
+          "description": "风险评分 (0-100)"
+        },
+        {
+          "name": "decision_action",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "决策动作 (reject/review/pass)"
+        },
+        {
+          "name": "decision_reason",
+          "type": "VARCHAR(255) NOT NULL",
+          "description": "触发原因说明"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "发生时间"
+        }
+      ]
+    },
+    {
+      "name": "risk_hit_record",
+      "description": "风控规则命中明细表，关联风险事件与具体风控规则",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "命中 ID"
+        },
+        {
+          "name": "event_id",
+          "type": "INTEGER NOT NULL",
+          "description": "风险事件 ID"
+        },
+        {
+          "name": "rule_id",
+          "type": "INTEGER NOT NULL",
+          "description": "风控规则 ID"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "命中时间"
+        }
+      ]
+    },
+    {
+      "name": "manual_review_task",
+      "description": "风控人工复核任务表，记录待审与已处理的高风险复核工单",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "任务 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "task_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "复核状态 (pending/completed)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "创建时间"
+        }
+      ]
+    },
+    {
+      "name": "collection_case",
+      "description": "贷后催收案件表，维护分案阶段与责任催收员",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "案件 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "collector_id",
+          "type": "INTEGER NOT NULL",
+          "description": "催收员 ID"
+        },
+        {
+          "name": "collection_stage",
+          "type": "VARCHAR(16) NOT NULL",
+          "description": "催收阶段 (M1/M2/M3/M4+)"
+        },
+        {
+          "name": "assigned_at",
+          "type": "DATETIME NOT NULL",
+          "description": "分案时间"
+        }
+      ]
+    },
+    {
+      "name": "collection_performance_daily",
+      "description": "催收日绩效统计表，维护分案金额与实际回收金额",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "记录 ID"
+        },
+        {
+          "name": "branch_id",
+          "type": "INTEGER NOT NULL",
+          "description": "机构 ID"
+        },
+        {
+          "name": "collector_id",
+          "type": "INTEGER NOT NULL",
+          "description": "催收员 ID"
+        },
+        {
+          "name": "collection_stage",
+          "type": "VARCHAR(16) NOT NULL",
+          "description": "催收阶段"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "assigned_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "分案金额"
+        },
+        {
+          "name": "recovered_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "回收金额"
+        },
+        {
+          "name": "stat_date",
+          "type": "DATE NOT NULL",
+          "description": "统计日期"
+        }
+      ]
+    },
+    {
+      "name": "credit_limit",
+      "description": "客户授信额度表，维护有效授信总额度及关联贷款产品",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "额度 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "product_id",
+          "type": "INTEGER NOT NULL",
+          "description": "贷款产品 ID"
+        },
+        {
+          "name": "total_limit_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "授信总额度"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "limit_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "额度状态 (active/expired)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "授信时间"
+        }
+      ]
+    },
+    {
+      "name": "fee_reduction",
+      "description": "贷后费用减免审批表，记录审批通过的息费减免金额",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "减免 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "approved_amount",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "批准减免金额"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8) NOT NULL",
+          "description": "币种"
+        },
+        {
+          "name": "reduction_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "审批状态 (approved/rejected)"
+        },
+        {
+          "name": "approved_at",
+          "type": "DATETIME NOT NULL",
+          "description": "批准时间"
+        }
+      ]
+    },
+    {
+      "name": "blacklist_record",
+      "description": "风险黑名单台账表，维护黑名单状态与风险等级",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "记录 ID"
+        },
+        {
+          "name": "risk_level_id",
+          "type": "INTEGER NOT NULL",
+          "description": "风险等级 ID"
+        },
+        {
+          "name": "blacklist_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "状态 (active/removed)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME NOT NULL",
+          "description": "入库时间"
+        }
+      ]
+    },
+    {
+      "name": "aml_case",
+      "description": "反洗钱可疑交易案件表，记录可疑监测案件生命周期",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "案件 ID"
+        },
+        {
+          "name": "customer_id",
+          "type": "INTEGER NOT NULL",
+          "description": "客户 ID"
+        },
+        {
+          "name": "case_status",
+          "type": "VARCHAR(32) NOT NULL",
+          "description": "案件状态 (open/reported/closed)"
+        },
+        {
+          "name": "opened_at",
+          "type": "DATETIME NOT NULL",
+          "description": "立案时间"
+        }
+      ]
+    },
+    {
+      "name": "business_stat_daily",
+      "description": "全行日级快照统计表，支撑时点类核心金融指标的历史趋势查询",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER PRIMARY KEY",
+          "description": "统计 ID"
+        },
+        {
+          "name": "stat_date",
+          "type": "DATE NOT NULL",
+          "description": "统计日期"
+        },
+        {
+          "name": "branch_id",
+          "type": "INTEGER NOT NULL",
+          "description": "机构 ID（ALL 行对应全行汇总）"
+        },
+        {
+          "name": "channel_id",
+          "type": "INTEGER NOT NULL",
+          "description": "渠道 ID（ALL 行对应全渠道汇总）"
+        },
+        {
+          "name": "metric_code",
+          "type": "VARCHAR(64) NOT NULL",
+          "description": "指标编码"
+        },
+        {
+          "name": "currency_code",
+          "type": "VARCHAR(8)",
+          "description": "币种（无币种指标为 NULL）"
+        },
+        {
+          "name": "metric_value",
+          "type": "DECIMAL(18,2) NOT NULL",
+          "description": "指标快照值"
+        }
+      ]
+    }
+  ]
+}
