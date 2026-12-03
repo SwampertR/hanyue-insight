@@ -940,9 +940,24 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
   const quickFaqs = useMemo(() => {
     const all = overview?.faqs ?? [];
     if (activeDomain === 'auto') return all;
-    const matched = all.filter((f) => (f.domain || 'finance') === activeDomain);
-    return matched.length > 0 ? matched : all;
+    return all.filter((f) => (f.domain || 'finance') === activeDomain);
   }, [overview?.faqs, activeDomain]);
+
+  const activeDomainStats = useMemo(() => {
+    if (activeDomain === 'auto') {
+      return {
+        groups: overview?.stats?.groups ?? 0,
+        units: overview?.stats?.units ?? overview?.stats?.documents ?? 0,
+        chunks: overview?.stats?.chunks ?? 0,
+      };
+    }
+    const dom = domains.find((d) => d.code === activeDomain);
+    return {
+      groups: filteredGroups.length,
+      units: filteredUnits.length,
+      chunks: dom?.chunk_count ?? filteredUnits.reduce((acc, u) => acc + (u.chunk_count || 0), 0),
+    };
+  }, [activeDomain, domains, filteredGroups.length, filteredUnits, overview?.stats]);
 
   return (
     <div className="adm-page kb-page">
@@ -1005,26 +1020,26 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
         <div className="kb-kpi-row four">
           <div className="kb-kpi ob-surface ob-surface--gold">
-            <span>知识组 (Groups)</span>
+            <span>{activeDomain === 'auto' ? '知识组 (Groups)' : `${activeDomainMeta.short_name} · 知识组`}</span>
             <strong>
-              <CountUp key={`kbg-${overview?.stats?.groups ?? 0}`} value={overview?.stats?.groups ?? 0} />
+              <CountUp key={`kbg-${activeDomain}-${activeDomainStats.groups}`} value={activeDomainStats.groups} />
             </strong>
-            <em>业务域隔离与权限绑定</em>
+            <em>{activeDomain === 'auto' ? '业务域隔离与权限绑定' : `当前已筛选：${activeDomainMeta.name}`}</em>
           </div>
           <div className="kb-kpi ob-surface">
-            <span>知识单元 (Units)</span>
+            <span>{activeDomain === 'auto' ? '知识单元 (Units)' : `${activeDomainMeta.short_name} · 知识单元`}</span>
             <strong>
               <CountUp
-                key={`kbu-${overview?.stats?.units ?? overview?.stats?.documents ?? 0}`}
-                value={overview?.stats?.units ?? overview?.stats?.documents ?? 0}
+                key={`kbu-${activeDomain}-${activeDomainStats.units}`}
+                value={activeDomainStats.units}
               />
             </strong>
-            <em>已建档入库金融文档</em>
+            <em>{activeDomain === 'auto' ? '全库已建档入库文档' : `该域已入库文档数`}</em>
           </div>
           <div className="kb-kpi ob-surface">
             <span>Milvus 向量切片 (Chunks)</span>
             <strong>
-              <CountUp key={`kbc-${overview?.stats?.chunks ?? 0}`} value={overview?.stats?.chunks ?? 0} />
+              <CountUp key={`kbc-${activeDomain}-${activeDomainStats.chunks}`} value={activeDomainStats.chunks} />
             </strong>
             <em>BGE 向量 + 实体双集合索引</em>
           </div>
@@ -1082,10 +1097,10 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
           <Network size={14} /> 知识图谱 (KG)
         </button>
         <button type="button" className={`kb-tab ${subTab === 'groups' ? 'on' : ''}`} onClick={() => setSubTab('groups')}>
-          <FolderKanban size={14} /> 知识组管理 ({overview?.groups?.length ?? 0})
+          <FolderKanban size={14} /> 知识组管理 ({filteredGroups.length})
         </button>
         <button type="button" className={`kb-tab ${subTab === 'units' ? 'on' : ''}`} onClick={() => setSubTab('units')}>
-          <Boxes size={14} /> 知识单元管理 ({overview?.units?.length ?? 0})
+          <Boxes size={14} /> 知识单元管理 ({filteredUnits.length})
         </button>
         <button type="button" className={`kb-tab ${subTab === 'import' ? 'on' : ''}`} onClick={() => setSubTab('import')}>
           <FolderUp size={14} /> 文档导入 · SSE 流水线
@@ -1139,7 +1154,13 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
 
           {turns.length === 0 ? (
             <div className="kb-qa-welcome">
-              <h4>{isAdmin ? '直接提问已入库的银行财报、研报或金融法规知识库' : '热门金融智库 FAQ · 一键秒看完整结论与原文溯源'}</h4>
+              <h4>
+                {activeDomain === 'auto'
+                  ? isAdmin
+                    ? '直接提问已入库的多域文档（自动意图路由）'
+                    : '热门智库 FAQ · 一键秒看完整结论与原文溯源'
+                  : `当前知识域：${activeDomainMeta.name}（${filteredUnits.length} 份文档）· ${isAdmin ? '定向 RAG 检索' : '域内 FAQ 极速看'}`}
+              </h4>
               <p>
                 {isAdmin
                   ? '默认走 BGE 向量 + HyDE 双路本地检索（6 步极速推理，不走公网）；点击下方「MCP 联网」开关即可按需扩展为三路并行召回（+ 实时联网搜索）。'

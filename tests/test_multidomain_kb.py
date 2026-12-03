@@ -112,7 +112,7 @@ class TestMultiDomainKnowledgeStore(unittest.TestCase):
         from app import knowledge_bridge
 
         faq_domains = {item.get("domain") for item in knowledge_bridge.KB_QUICK_FAQS}
-        self.assertEqual(faq_domains, {"finance", "product", "hr"})
+        self.assertEqual(faq_domains, {"finance", "schedule", "product", "hr"})
         sample_domains = {item.get("domain_code") for item in knowledge_bridge.SAMPLE_MD_TEMPLATES}
         self.assertTrue({"finance", "schedule", "product", "hr"}.issubset(sample_domains))
 

@@ -557,6 +557,46 @@ KB_QUICK_FAQS: list[dict[str, Any]] = [
             }
         ],
     },
+    {
+        "id": "faq_schedule_sharding_failover",
+        "domain": "schedule",
+        "tag": "研发调度",
+        "question": "JCS-Schedule 如何实现分片广播、故障转移与执行器心跳检测？",
+        "answer": """### JCS-Schedule 分片广播、故障转移与心跳检测机制
+
+- **执行器心跳检测**：执行器每 **30 秒** 向调度中心上报健康心跳；连续 **3 次（90 秒）** 未收到心跳时自动标记为 `OFFLINE` 并从路由池摘除 [资料1]。
+- **分片广播（SHARDING_BROADCAST）**：适用于日终批量清算、亿级账务核对等场景；调度中心向全部在线执行器下发 `shardIndex`（从 0 开始）与 `shardTotal`，业务代码通过 `id % shardTotal == shardIndex` 实现无冲突并行处理 [资料1]。
+- **故障转移（FAILOVER）**：调度前先发心跳探针，若候选节点异常或连接超时（默认 **3 秒**），自动切换至下一个健康执行器保障核心跑批不中断 [资料1]。""",
+        "citations": [
+            {
+                "index": 1,
+                "title": "JCS-Schedule分布式任务调度组件开发与运维手册 · 路由策略与心跳检测",
+                "category": "研发调度组件组",
+                "score": 0.95,
+                "excerpt": "执行器每 30 秒上报一次健康心跳，连续 3 次（90 秒）失联自动摘除；分片广播下发 shardIndex/shardTotal 实现并行处理，故障转移在探针超时 3 秒时自动切换健康节点。",
+            }
+        ],
+    },
+    {
+        "id": "faq_schedule_retry_dlq",
+        "domain": "schedule",
+        "tag": "研发调度",
+        "question": "JCS-Schedule 任务失败重试策略、阻塞处理与死信告警规范是什么？",
+        "answer": """### JCS-Schedule 重试、阻塞策略与死信告警 SOP
+
+- **阻塞策略（Block Strategy）**：默认 `SERIAL_EXECUTION`（单机串行排队）；高频采集任务可选 `DISCARD_LATER`（丢弃后续调度）或 `COVER_EARLY`（终止旧任务并启动新任务） [资料1]。
+- **失败重试与幂等性**：任务可配置 `failRetryCount`（默认 **3 次**，指数退避间隔 **10s / 30s / 90s**），业务 Handler 必须通过业务主键 + 调度批次号 `logId` 保证幂等 [资料1]。
+- **死信队列与 P1 告警**：耗尽重试或执行超时（默认 **300 秒**）仍失败时写入死信表 `jcs_dead_letter_jobs`，并在 **60 秒内** 触发企微/钉钉值班群告警与自动工单 [资料1]。""",
+        "citations": [
+            {
+                "index": 1,
+                "title": "JCS-Schedule分布式任务调度组件开发与运维手册 · 失败重试与死信告警",
+                "category": "研发调度组件组",
+                "score": 0.94,
+                "excerpt": "默认失败重试 3 次（10s/30s/90s 指数退避）且要求业务 Handler 幂等；耗尽重试或超 300 秒写入 jcs_dead_letter_jobs，60 秒内触发企微/钉钉值班群告警。",
+            }
+        ],
+    },
 ]
 
 
