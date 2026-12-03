@@ -1727,8 +1727,10 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                 value={unitGroupFilter}
                 onChange={(e) => setUnitGroupFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
               >
-                <option value="all">全部知识组 ({overview?.units?.length ?? 0})</option>
-                {(overview?.groups ?? []).map((g) => (
+                <option value="all">
+                  {activeDomain === 'auto' ? `全部知识组 (${overview?.units?.length ?? 0})` : `${activeDomainMeta.short_name} · 全部知识组 (${activeDomainStats.units})`}
+                </option>
+                {filteredGroups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.group_name} ({g.unit_count})
                   </option>
