@@ -41,19 +41,21 @@ import type {
 export class ApiError extends Error {
   status: number;
   kind?: ErrorKind;
-  constructor(message: string, status = 0, kind?: ErrorKind) {
+  suggestions?: string[];
+  constructor(message: string, status = 0, kind?: ErrorKind, suggestions?: string[]) {
     super(message);
     this.status = status;
     this.kind = kind;
+    this.suggestions = suggestions;
   }
 }
 
-function detailOf(body: unknown): { message?: string; kind?: ErrorKind } {
+function detailOf(body: unknown): { message?: string; kind?: ErrorKind; suggestions?: string[] } {
   if (!body || typeof body !== 'object') return {};
   const detail = (body as { detail?: unknown }).detail;
   if (typeof detail === 'string') return { message: detail };
   if (detail && typeof detail === 'object') {
-    const obj = detail as { message?: unknown; type?: unknown };
+    const obj = detail as { message?: unknown; type?: unknown; suggestions?: unknown };
     const kind =
       obj.type === 'clarification' || obj.type === 'trial_restricted' || obj.type === 'llm_restricted'
         ? (obj.type as ErrorKind)
@@ -61,6 +63,7 @@ function detailOf(body: unknown): { message?: string; kind?: ErrorKind } {
     return {
       message: typeof obj.message === 'string' ? obj.message : undefined,
       kind,
+      suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.map(String) : undefined,
     };
   }
   return {};
@@ -79,8 +82,8 @@ async function request<T>(path: string, init: RequestInit & { timeout?: number; 
   const type = response.headers.get('content-type') || '';
   const body = type.includes('application/json') ? await response.json().catch(() => null) : null;
   if (!response.ok) {
-    const { message, kind } = detailOf(body);
-    throw new ApiError(message || fallback, response.status, kind);
+    const { message, kind, suggestions } = detailOf(body);
+    throw new ApiError(message || fallback, response.status, kind, suggestions);
   }
   return body as T;
 }
@@ -336,6 +339,8 @@ export interface LiveResult {
   as_of?: string | null;
   estimated?: boolean;
   warnings: string[];
+  insights?: string[];
+  suggestions?: string[];
   truncated?: boolean;
   elapsed_ms: number;
   parsing_ms?: number;
@@ -349,6 +354,7 @@ export async function askStream(
   question: string,
   onProgress: (stage: string, message: string) => void,
   signal?: AbortSignal,
+  context?: { metric?: string; question?: string },
 ): Promise<LiveResult> {
   let response: Response;
   try {
@@ -356,8 +362,12 @@ export async function askStream(
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question }),
-      signal: signal ?? AbortSignal.timeout(32000),
+      body: JSON.stringify({
+        question,
+        ...(context?.metric ? { context_metric: context.metric } : {}),
+        ...(context?.question ? { context_question: context.question } : {}),
+      }),
+      signal: signal ?? AbortSignal.timeout(45000),
     });
   } catch (error) {
     const name = (error as Error).name;
@@ -366,8 +376,8 @@ export async function askStream(
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const { message, kind } = detailOf(body);
-    throw new ApiError(message || '无法开始查询。', response.status, kind);
+    const { message, kind, suggestions } = detailOf(body);
+    throw new ApiError(message || '无法开始查询。', response.status, kind, suggestions);
   }
   if (!response.body) throw new ApiError('浏览器不支持流式响应。');
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -402,6 +412,7 @@ export async function askStream(
             String(data.message || '查询失败。'),
             data.retry ? 503 : kind === 'trial_restricted' || kind === 'llm_restricted' ? 403 : 422,
             kind,
+            Array.isArray(data.suggestions) ? data.suggestions.map(String) : undefined,
           );
         }
         if (type === 'final') return data as unknown as LiveResult;

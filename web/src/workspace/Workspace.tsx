@@ -611,7 +611,8 @@ export function Workspace({ account, mode, onLogout }: Props) {
         return;
       }
 
-      // Live MySQL SSE query
+      // Live MySQL SSE query (carry last answered metric for multi-turn follow-ups & formula explanations)
+      const prevAnswered = [...activeSession.turns].reverse().find((t) => t.status === 'done' && t.answer?.metricCode);
       try {
         const result = await askStream(
           question,
@@ -620,6 +621,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
             updateTurn(sessionId, turnId, { stage: idx, stageText: message });
           },
           ctrl.signal,
+          prevAnswered ? { metric: prevAnswered.answer?.metricCode, question: prevAnswered.question } : undefined,
         );
         if (ctrl.signal.aborted) return;
         const answer = adaptLive(result, question, { exportable: account.role !== 'viewer', catalog });
@@ -636,6 +638,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
           status: 'error',
           error: e.message || '查询失败，请重试。',
           errorKind: e.kind || (e.status === 422 ? 'clarification' : e.status === 403 ? 'trial_restricted' : 'error'),
+          suggestions: e.suggestions,
           retryable: e.status >= 500 || e.status === 0,
         });
         scrollToBottom();
@@ -1026,7 +1029,12 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     </div>
                     <p>{turn.error}</p>
                     <div className="followup-list">
-                      {(hotFaqPills.length ? hotFaqPills.slice(0, 4).map((f) => f.question) : DEMO_SCENARIOS.map((s) => s.question)).map(
+                      {(turn.suggestions && turn.suggestions.length > 0
+                        ? turn.suggestions
+                        : hotFaqPills.length
+                          ? hotFaqPills.slice(0, 4).map((f) => f.question)
+                          : DEMO_SCENARIOS.map((s) => s.question)
+                      ).map(
                         (q) => (
                           <button key={q} type="button" className="followup-pill" onClick={() => runQuery(q)}>
                             <span>{q}</span>

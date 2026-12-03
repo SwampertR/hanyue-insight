@@ -31,16 +31,30 @@ ORDER BY month"""
 MONTHLY_RATIOS = {
     '金额逾期率': 'LOAN_OVERDUE_PRINCIPAL_RATE',
     '本金逾期率': 'LOAN_OVERDUE_PRINCIPAL_RATE',
+    '贷款逾期率': 'LOAN_OVERDUE_PRINCIPAL_RATE',
     '逾期率': 'LOAN_OVERDUE_PRINCIPAL_RATE',
     '在贷加权平均年利率': 'LOAN_WEIGHTED_ANNUAL_RATE',
     '贷款加权平均利率': 'LOAN_WEIGHTED_ANNUAL_RATE',
     '加权平均年利率': 'LOAN_WEIGHTED_ANNUAL_RATE',
+    '加权平均利率': 'LOAN_WEIGHTED_ANNUAL_RATE',
 }
 RELATIVE_MONTHS = {'上上个月': -2, '上上月': -2, '上个月': -1, '上月': -1, '下个月': 1, '下月': 1, '下下个月': 2, '下下月': 2}
 MONTHLY_RATIO_FAQ = re.compile(
-    r'(' + '|'.join(RELATIVE_MONTHS) + r'|[0-9]{4}年[0-9]{1,2}月|[0-9]{4}-[0-9]{2})(?:的)?('
-    + '|'.join(MONTHLY_RATIOS) + r')(?:是多少|是几|多少)?'
+    r'(' + '|'.join(RELATIVE_MONTHS) + r'|[0-9]{4}年[0-9]{1,2}月份?|[0-9]{4}-[0-9]{2}|[0-9]{1,2}月份?)(?:的)?('
+    + '|'.join(MONTHLY_RATIOS) + r')(?:是多少|是几|多少|怎么样|如何)?'
 )
+
+
+def _resolve_bare_month(month_num: int, today: date) -> date | None:
+    if not 1 <= month_num <= 12:
+        return None
+    first = month_shift(today, -3)
+    last = month_shift(today, 2)
+    for year in (today.year, today.year - 1, today.year + 1):
+        cand = date(year, month_num, 1)
+        if first <= cand <= last:
+            return cand
+    return date(today.year, month_num, 1)
 
 
 def monthly_ratio_faq(question, today):
@@ -52,8 +66,14 @@ def monthly_ratio_faq(question, today):
     if period in RELATIVE_MONTHS:
         month = month_shift(today, RELATIVE_MONTHS[period])
     else:
-        year, number = map(int, re.findall(r'[0-9]+', period))
-        month = date(year, number, 1) if 1 <= year <= 9999 and 1 <= number <= 12 else None
+        nums = [int(x) for x in re.findall(r'[0-9]+', period)]
+        if len(nums) == 2:
+            year, number = nums
+            month = date(year, number, 1) if 1 <= year <= 9999 and 1 <= number <= 12 else None
+        elif len(nums) == 1:
+            month = _resolve_bare_month(nums[0], today)
+        else:
+            month = None
     return MONTHLY_RATIOS[label], month
 
 

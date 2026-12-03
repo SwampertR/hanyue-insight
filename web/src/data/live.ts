@@ -21,6 +21,8 @@ function sourceTag(r: LiveResult) {
 
 function parserTag(r: LiveResult) {
   if (r.data_source === 'simulation') return '月度模拟';
+  if (r.plan.parser === 'explain') return '口径与血缘解析';
+  if (r.plan.parser === 'rules') return '语义规则直达';
   return r.plan.parser === 'faq' ? '常用问题直达' : r.plan.parser === 'llm' ? '大模型语义解析' : '条件查询';
 }
 
@@ -102,8 +104,13 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
     if (bottom && bottom !== top) insights.push(`**${bottom.label}** 最低，为 **${fmtValue(bottom.v, unit).value} ${fmtValue(bottom.v, unit).unit}**。`);
   }
 
-  if (r.summary) insights.unshift(r.summary.replace(/：(.+)$/, '：**$1**'));
-  if (r.definition) insights.push('统计口径：' + r.definition + (r.formula ? `（${r.formula}）` : ''));
+  if (Array.isArray(r.insights) && r.insights.length > 0) {
+    insights.length = 0;
+    insights.push(...r.insights);
+  } else {
+    if (r.summary) insights.unshift(r.summary.replace(/：(.+)$/, '：**$1**'));
+    if (r.definition) insights.push('统计口径：' + r.definition + (r.formula ? `（${r.formula}）` : ''));
+  }
 
   const scenario = rows.some((row) => 'scenario' in row);
   const asOf = rows.some((row) => 'as_of' in row);
@@ -119,9 +126,19 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
   if (r.data_source !== 'simulation' && faqs.some((f) => f.metric === r.metric.code)) {
     followups.push({ label: `${r.metric.name} · 近 6 个月模拟趋势`, question: `${r.metric.name}近 6 个月模拟趋势`, kind: 'trend', metric: r.metric.code });
   }
+  if (Array.isArray(r.suggestions) && r.suggestions.length > 0) {
+    for (const s of r.suggestions) {
+      if (followups.length >= 4) break;
+      if (s !== question && !followups.some((f) => f.question === s)) {
+        followups.push({ label: s, question: s });
+      }
+    }
+  }
   for (const f of faqs) {
     if (followups.length >= 3) break;
-    if (f.metric !== r.metric.code && f.question !== question) followups.push({ label: f.question, question: f.question });
+    if (f.metric !== r.metric.code && f.question !== question && !followups.some((x) => x.question === f.question)) {
+      followups.push({ label: f.question, question: f.question });
+    }
   }
 
   const tags = [sourceTag(r), parserTag(r)];
@@ -133,7 +150,8 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
 
   return {
     source: r.data_source === 'simulation' ? 'simulation' : 'live',
-    title: r.metric.name,
+    title: r.plan.parser === 'explain' ? `${r.metric.name} · 口径与血缘说明` : r.metric.name,
+    metricCode: r.metric.code,
     tags,
     trace: { tables, lineage: tables, elapsedMs: elapsed, rows: rows.length, sql: statement, parser: r.plan.parser, traceId: r.trace_id },
     kpis,

@@ -104,6 +104,7 @@ export interface Turn {
   notice?: Notice;
   error?: string;
   errorKind?: ErrorKind;
+  suggestions?: string[];
   retryable?: boolean;
   feedback?: 'up' | 'down';
   startedAt: number;

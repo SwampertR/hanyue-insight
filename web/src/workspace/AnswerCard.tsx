@@ -83,11 +83,19 @@ function KpiCard({ kpi, isPrimary }: { kpi: Kpi; isPrimary: boolean }) {
 
 /** Renders simple **bold** emphasis safely without innerHTML. */
 function RichLine({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return (
     <>
       {parts.map((part, i) =>
-        part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : <span key={i}>{part}</span>,
+        part.startsWith('**') && part.endsWith('**') ? (
+          <strong key={i}>{part.slice(2, -2)}</strong>
+        ) : part.startsWith('`') && part.endsWith('`') ? (
+          <code key={i} className="inline-code">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
       )}
     </>
   );
