@@ -95,6 +95,7 @@ export interface Answer {
   insights: string[];
   warnings: string[];
   followups: Followup[];
+  anomalyHint?: AnomalyHint;
   exportable: boolean;
   fileName: string;
 }
@@ -736,4 +737,205 @@ export interface KbGraphData {
     chunks_scanned: number;
     meta_db: string;
   };
+}
+
+/* ---------- Multi-Agent Anomaly Attribution ---------- */
+
+export interface AnomalyContext {
+  metric?: string;
+  start?: string;
+  end?: string;
+  baseline_start?: string;
+  baseline_end?: string;
+  currency?: string;
+  filters?: Record<string, string>;
+  question?: string;
+  preset_id?: string;
+  allow_2027?: boolean;
+}
+
+export interface AnomalyHint {
+  detected: boolean;
+  severity: 'high' | 'medium' | 'normal';
+  direction: 'up' | 'down' | 'flat';
+  compare_type?: string;
+  metric_code: string;
+  metric_name: string;
+  unit: string;
+  current_value: number;
+  baseline_value: number;
+  delta: number;
+  pct_change: number;
+  period_label: string;
+  headline: string;
+  context: AnomalyContext;
+}
+
+export interface AnomalyPreset {
+  id: string;
+  code: string;
+  title: string;
+  subtitle: string;
+  tag: string;
+  is_2027: boolean;
+  metric: string;
+  start: string;
+  end: string;
+  baseline_start: string;
+  baseline_end: string;
+  currency: string;
+  filters: Record<string, string>;
+  question: string;
+}
+
+export interface AnomalyAgentRouting {
+  id: string;
+  name: string;
+  label: string;
+  preferred: string;
+  active_model: string;
+  llm_ready: boolean;
+  is_heterogeneous: boolean;
+  fallback_to_main: boolean;
+}
+
+export interface AnomalyPresetsResponse {
+  presets: AnomalyPreset[];
+  agents: AnomalyAgentRouting[];
+  orchestrator: string;
+  warehouse: string;
+  max_queries_per_run: number;
+  can_use_live_llm: boolean;
+  cached_preset_ids: string[];
+}
+
+export interface AnomalyAgentRun {
+  id: string;
+  name: string;
+  label: string;
+  preferred: string;
+  model: string;
+  is_heterogeneous?: boolean;
+  status: 'pending' | 'running' | 'done' | 'retry' | 'error';
+  query_count: number;
+  duration_ms: number;
+  summary: string;
+}
+
+export interface AnomalyDimensionItem {
+  label: string;
+  current: number;
+  baseline: number;
+  delta: number;
+  pct_change: number;
+  contribution_pct: number;
+  direction: 'up' | 'down' | 'flat';
+}
+
+export interface AnomalyDimensionBlock {
+  dimension: string;
+  dimension_label: string;
+  trace_tags: string[];
+  items: AnomalyDimensionItem[];
+}
+
+export interface AnomalyNestedDrilldown {
+  filter_dim: string;
+  filter_dim_label: string;
+  filter_label: string;
+  dimension: string;
+  dimension_label: string;
+  trace_tag: string;
+  baseline_trace_tag: string;
+  items: AnomalyDimensionItem[];
+}
+
+export interface AnomalyCausalFinding {
+  metric_code: string;
+  metric_name: string;
+  unit: string;
+  relation: string;
+  current: number;
+  baseline: number;
+  delta: number;
+  pct_change: number;
+  signal: 'strong_causal' | 'corroborating' | 'stable_control';
+  trace_tag: string;
+  baseline_trace_tag: string;
+  breakdown_dim_label?: string;
+  top_breakdown: AnomalyDimensionItem[];
+}
+
+export interface AnomalyTimelineItem {
+  round: number;
+  agent: string;
+  title: string;
+  detail: string;
+}
+
+export interface AnomalyEvidenceItem {
+  tag: string;
+  trace_id: string;
+  agent: string;
+  purpose: string;
+  metric_code: string;
+  metric_name: string;
+  unit: string;
+  dimension: string | null;
+  dimension_label: string;
+  filters: Record<string, string>;
+  period: string;
+  sql: string;
+  parameters: string[];
+  row_count: number;
+  sample_rows: Record<string, unknown>[];
+  elapsed_ms: number;
+}
+
+export interface AnomalyCriticResult {
+  passed: boolean;
+  revision_count: number;
+  issues: string[];
+  checks: { name: string; passed: boolean; detail: string }[];
+  retried: boolean;
+}
+
+export interface AnomalyResult {
+  run_id: string;
+  preset_id?: string | null;
+  orchestrator: string;
+  warehouse: string;
+  use_llm: boolean;
+  cached?: boolean;
+  token_guard_note?: string;
+  question: string;
+  headline: {
+    metric_code: string;
+    metric_name: string;
+    unit: string;
+    current: number;
+    baseline: number;
+    delta: number;
+    pct_change: number;
+    direction: 'up' | 'down' | 'flat';
+    current_period: string;
+    baseline_period: string;
+    trace_tags: string[];
+  };
+  hypotheses: string[];
+  dimensions: AnomalyDimensionBlock[];
+  nested_drilldown: AnomalyNestedDrilldown | null;
+  causal_findings: AnomalyCausalFinding[];
+  timeline: AnomalyTimelineItem[];
+  report: {
+    executive_summary: string;
+    root_causes: { title: string; detail: string; trace_tag: string }[];
+    action_recommendations: string[];
+    markdown_report: string;
+  };
+  critic: AnomalyCriticResult;
+  agents: AnomalyAgentRun[];
+  evidence: AnomalyEvidenceItem[];
+  query_count: number;
+  total_ms: number;
 }

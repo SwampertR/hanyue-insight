@@ -3,6 +3,11 @@ import type {
   AccountAuditItem,
   AdminOverviewData,
   AdminUserItem,
+  AnomalyAgentRun,
+  AnomalyContext,
+  AnomalyHint,
+  AnomalyPresetsResponse,
+  AnomalyResult,
   Catalog,
   ErrorKind,
   EvalRunDetail,
@@ -256,6 +261,7 @@ export const api = {
   adminExportReport: () => request<{ filename: string; markdown: string }>('/api/admin/report/export'),
 
   kbOverview: () => request<KbOverview>('/api/kb/overview'),
+  anomalyPresets: () => request<AnomalyPresetsResponse>('/api/anomaly/presets'),
   kbGraph: (domain?: KbDomainCode) =>
     request<KbGraphData>(
       domain && domain !== 'auto' ? `/api/kb/graph?domain=${encodeURIComponent(domain)}` : '/api/kb/graph',
@@ -367,6 +373,7 @@ export interface LiveResult {
   parsing_ms?: number;
   total_ms?: number;
   pipeline_steps?: PipelineStep[];
+  anomaly_hint?: AnomalyHint;
   data_source: string;
   chart: 'line' | 'bar' | 'number';
 }
@@ -652,6 +659,65 @@ export async function kbImportStream(
       }
     }
     return last;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+export async function anomalyAnalyzeStream(
+  payload: AnomalyContext & { use_llm?: boolean },
+  handlers: {
+    onAgentStart?: (ag: AnomalyAgentRun) => void;
+    onAgentDone?: (ag: AnomalyAgentRun) => void;
+    onEvidence?: (ev: { tag: string; trace_id: string; agent: string; purpose: string; metric_name: string; elapsed_ms: number; query_count: number }) => void;
+    onCriticRetry?: (info: { revision: number; issues: string[]; feedback: string }) => void;
+  },
+  signal?: AbortSignal,
+): Promise<AnomalyResult> {
+  let response: Response;
+  try {
+    response = await fetch('/api/anomaly/analyze/stream', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: signal ?? AbortSignal.timeout(95000),
+    });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    throw new ApiError((error as Error).name === 'TimeoutError' ? '异动归因分析超时，请重试。' : '网络连接失败，请检查网络。');
+  }
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => null);
+    const { message } = detailOf(body);
+    throw new ApiError(message || `异动归因服务返回错误（${response.status}）`, response.status);
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value.replace(/\r\n/g, '\n');
+      let boundary: number;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const lines = frame.split('\n');
+        const type = lines.find((l) => l.startsWith('event:'))?.slice(6).trim();
+        const dataStr = lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n').trim();
+        if (!dataStr) continue;
+        let data: Record<string, unknown>;
+        try { data = JSON.parse(dataStr); } catch { continue; }
+        if (type === 'agent_start') handlers.onAgentStart?.(data as unknown as AnomalyAgentRun);
+        else if (type === 'agent_done') handlers.onAgentDone?.(data as unknown as AnomalyAgentRun);
+        else if (type === 'evidence') handlers.onEvidence?.(data as unknown as { tag: string; trace_id: string; agent: string; purpose: string; metric_name: string; elapsed_ms: number; query_count: number });
+        else if (type === 'critic_retry') handlers.onCriticRetry?.(data as unknown as { revision: number; issues: string[]; feedback: string });
+        else if (type === 'failure') throw new ApiError(String(data.message || '异动归因分析失败。'), 500);
+        else if (type === 'final') return data as unknown as AnomalyResult;
+      }
+    }
+    throw new ApiError('异动归因流式连接提前中断，请重试。', 503);
   } finally {
     reader.cancel().catch(() => {});
   }

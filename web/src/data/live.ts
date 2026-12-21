@@ -235,6 +235,7 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
     insights,
     warnings: r.warnings ?? [],
     followups,
+    anomalyHint: r.anomaly_hint,
     exportable: opts.exportable,
     fileName: r.metric.code,
   };

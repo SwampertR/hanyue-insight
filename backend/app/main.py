@@ -40,6 +40,8 @@ from .auth import current_account, router as auth_router
 from .governance import record_query_event, router as gov_router, start_scheduler, stop_scheduler
 from .governance_ext import init_governance_ext, router as gov_ext_router
 from .knowledge_bridge import init_knowledge_store, router as kb_router
+from .anomaly_baseline import compute_anomaly_hint
+from .anomaly_router import router as anomaly_router
 from .simulation import monthly_demo, monthly_ratio_faq
 
 logger = logging.getLogger('finance_qa')
@@ -79,6 +81,7 @@ app.include_router(auth_router)
 app.include_router(gov_router)
 app.include_router(gov_ext_router)
 app.include_router(kb_router)
+app.include_router(anomaly_router)
 app.mount('/static', StaticFiles(directory=settings.ROOT / 'static'), name='static')
 
 
@@ -941,7 +944,10 @@ def ask(request: Question, account=Depends(current_account)):
 
         t_merge = time.perf_counter()
         final_res = _merge_multi_results(request.question, executed, skipped_notes, total_start, branches)
-        tracker.done('merge', (time.perf_counter() - t_merge) * 1000, '多子结果融合完成' if len(executed) > 1 else '摘要与图表载荷就绪')
+        hint = compute_anomaly_hint(final_res, branches=branches)
+        if hint is not None:
+            final_res['anomaly_hint'] = hint
+        tracker.done('merge', (time.perf_counter() - t_merge) * 1000, '多子结果融合完成' if len(executed) > 1 else '摘要与基线异动检测就绪')
         final_res['pipeline_steps'] = tracker.snapshot()
         final_res['total_ms'] = tracker.total_ms()
         record_query_event(
@@ -1253,7 +1259,10 @@ def stream_ask(request: Question, account=Depends(current_account)):
 
             t_merge = time.perf_counter()
             final_result = _merge_multi_results(request.question, executed, skipped_notes, started, branches)
-            tracker.done('merge', (time.perf_counter() - t_merge) * 1000, f'已融合 {len(executed)} 项子结果' if len(executed) > 1 else '摘要与图表载荷就绪')
+            hint = await run_in_threadpool(compute_anomaly_hint, final_result, branches=branches)
+            if hint is not None:
+                final_result['anomaly_hint'] = hint
+            tracker.done('merge', (time.perf_counter() - t_merge) * 1000, f'已融合 {len(executed)} 项子结果' if len(executed) > 1 else '摘要与基线异动检测就绪')
             final_result['pipeline_steps'] = tracker.snapshot()
             final_result['total_ms'] = tracker.total_ms()
             record_query_event(

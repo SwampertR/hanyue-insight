@@ -39,6 +39,7 @@ import { adaptLive } from '../data/live';
 import { greeting, load, save, sleep, uid } from '../lib/format';
 import type {
   Account,
+  AnomalyContext,
   Catalog,
   Domain,
   Favorite,
@@ -58,6 +59,7 @@ import { OB_EASE, OB_SPRING, useDocumentVisible, useReducedMotionSafe } from '..
 import { Sparkline, type SparklineTone } from '../ui/Sparkline';
 import { SpotlightSurface } from '../ui/SpotlightSurface';
 import { AnswerCard } from './AnswerCard';
+import { AnomalyHubView } from './AnomalyHubView';
 import { CatalogView } from './CatalogView';
 import { CommandPalette } from './CommandPalette';
 import { Composer } from './Composer';
@@ -260,6 +262,8 @@ const LOCKED_ADMIN_MODULES: {
 
 function tabTitle(tab: NavTab, sessionTitle: string): string {
   switch (tab) {
+    case 'anomaly':
+      return '✦ 经营异动归因多智能体';
     case 'knowledge':
       return '金融智库 · 金融知识库 (RAG)';
     case 'metrics':
@@ -325,6 +329,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
   const [govProfile, setGovProfile] = useState<GovProfile | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [yamlDraft, setYamlDraft] = useState<string>('');
+  const [pendingAnomalyCtx, setPendingAnomalyCtx] = useState<AnomalyContext | null>(null);
 
   const [dbStatus, setDbStatus] = useState<{ ok: boolean; label: string }>({
     ok: true,
@@ -737,6 +742,19 @@ export function Workspace({ account, mode, onLogout }: Props) {
           onRemoveFav={(id) => setFavorites((prev) => prev.filter((f) => f.id !== id))}
           onToast={pushToast}
           onRequestSubmitted={refreshGovData}
+        />
+      );
+    }
+
+    if (tab === 'anomaly') {
+      return (
+        <AnomalyHubView
+          account={account}
+          mode={mode}
+          theme={theme}
+          initialContext={pendingAnomalyCtx}
+          onConsumeContext={() => setPendingAnomalyCtx(null)}
+          onToast={pushToast}
         />
       );
     }
@@ -1169,6 +1187,10 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     feedback={turn.feedback}
                     onStar={() => toggleFavorite(turn.question, turn.answer!.title, turn.answer!.source)}
                     onFollowup={handleFollowup}
+                    onOpenAnomaly={(ctx) => {
+                      setPendingAnomalyCtx(ctx);
+                      setTab('anomaly');
+                    }}
                     onFeedback={(helpful, tags, comment) => handleFeedback(turn, helpful, tags, comment)}
                   />
                 )}

@@ -11,11 +11,12 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { Answer, Followup, Kpi, ThemeName } from '../types';
+import type { AnomalyContext, Answer, Followup, Kpi, ThemeName } from '../types';
 import { CountUp } from '../ui/CountUp';
 import { OB_EASE, useReducedMotionSafe } from '../ui/motion';
 import { Sparkline } from '../ui/Sparkline';
 import { SpotlightSurface, useSpotlight } from '../ui/SpotlightSurface';
+import { AnomalyBanner } from './AnomalyBanner';
 import { DataPanel } from './DataPanel';
 import { TraceBar } from './TraceBar';
 
@@ -27,6 +28,7 @@ interface Props {
   feedback?: 'up' | 'down';
   onStar: () => void;
   onFollowup: (item: Followup) => void;
+  onOpenAnomaly?: (ctx: AnomalyContext) => void;
   onFeedback?: (helpful: boolean, tags: string[], comment: string) => Promise<boolean> | boolean;
 }
 
@@ -121,7 +123,7 @@ function RichLine({ text }: { text: string }) {
   );
 }
 
-export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowup, onFeedback }: Props) {
+export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowup, onOpenAnomaly, onFeedback }: Props) {
   const cardRef = useRef<HTMLElement>(null);
   useSpotlight(cardRef);
   const reducedMotion = useReducedMotionSafe();
@@ -240,6 +242,10 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
               ))}
             </div>
           </div>
+        )}
+
+        {answer.anomalyHint && onOpenAnomaly && (
+          <AnomalyBanner hint={answer.anomalyHint} onJump={onOpenAnomaly} />
         )}
 
         {answer.followups.length > 0 && (

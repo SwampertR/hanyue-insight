@@ -33,6 +33,7 @@ import { BrandMark } from '../components/BrandMark';
 
 export type NavTab =
   | 'chat'
+  | 'anomaly'
   | 'knowledge'
   | 'metrics'
   | 'dictionary'
@@ -239,6 +240,11 @@ export function Sidebar({
           <button type="button" className={`sb-nav-item ${tab === 'chat' ? 'on' : ''}`} onClick={() => handleNav('chat')}>
             <Sparkles size={15} />
             <span>智能问数</span>
+          </button>
+          <button type="button" className={`sb-nav-item ${tab === 'anomaly' ? 'on' : ''}`} onClick={() => handleNav('anomaly')}>
+            <Radar size={15} />
+            <span>✦ 异动归因</span>
+            <em className="sb-badge rag">Agent</em>
           </button>
           <button type="button" className={`sb-nav-item ${tab === 'knowledge' ? 'on' : ''}`} onClick={() => handleNav('knowledge')}>
             <Library size={15} />
