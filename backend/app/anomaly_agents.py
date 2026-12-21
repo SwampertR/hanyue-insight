@@ -288,20 +288,28 @@ def resolve_role_config(role_id: str, *, use_llm: bool = True) -> dict[str, Any]
     role_model = os.getenv(f"{prefix}_MODEL", "").strip()
     role_url = os.getenv(f"{prefix}_BASE_URL", "").strip()
     role_key = os.getenv(f"{prefix}_API_KEY", "").strip()
+    custom_display = os.getenv(f"{prefix}_DISPLAY_NAME", "").strip()
 
     main_model = os.getenv("LLM_MODEL", "").strip()
     main_url = os.getenv("LLM_BASE_URL", "").strip()
     main_key = os.getenv("LLM_API_KEY", "").strip()
 
-    is_hetero = bool(role_model)
+    is_hetero = bool(role_model or custom_display)
     model = role_model or main_model
     base_url = role_url or main_url
     api_key = role_key or main_key
 
     llm_ready = bool(use_llm and model and base_url and api_key)
-    display_model = model if llm_ready else "deterministic-engine"
-    if role_id == "critic":
-        display_model = f"Python硬校验 + {model}" if llm_ready else "Python硬校验引擎"
+    shown_name = custom_display or model
+    if llm_ready:
+        display_model = f"Python硬校验 + {shown_name}" if role_id == "critic" else shown_name
+    else:
+        if role_id == "critic":
+            display_model = "Python硬校验引擎"
+        elif custom_display:
+            display_model = f"{custom_display} (0-Token确定性)"
+        else:
+            display_model = "deterministic-engine"
 
     return {
         "role_id": role_id,
@@ -344,7 +352,7 @@ def _call_role_llm(role_id: str, system_prompt: str, user_prompt: str, *, use_ll
     url = cfg["base_url"].rstrip("/")
     if not url.endswith("/chat/completions"):
         url = f"{url}/chat/completions"
-    payload = {
+    payload: dict[str, Any] = {
         "model": cfg["model"],
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -353,6 +361,10 @@ def _call_role_llm(role_id: str, system_prompt: str, user_prompt: str, *, use_ll
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    # Disable slow hidden thinking mode on DashScope Qwen3.x flash models so multi-agent JSON stays sub-3s
+    m_low = cfg["model"].lower()
+    if "qwen" in m_low and "qwq" not in m_low and "reasoner" not in m_low:
+        payload["enable_thinking"] = False
     try:
         read_to = 42.0 if role_id == "reporter" else 22.0
         with httpx.Client(timeout=httpx.Timeout(connect=6.0, read=read_to, write=8.0, pool=6.0)) as client:
