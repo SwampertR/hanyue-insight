@@ -21,6 +21,9 @@ def compile_query(plan, dialect='sqlite', as_of=None):
     if plan.start:
         where.extend([m.time+' >= ?',m.time+' < ?'])
         params.extend([str(plan.start),str(plan.end+timedelta(days=1))])
+    elif m.snapshot and as_of is not None and m.time:
+        where.append(f'({m.time} IS NULL OR {m.time} < ?)')
+        params.append(str(as_of+timedelta(days=1)))
     for dim,value in plan.filters.items():
         where.append(m.dimensions[dim]+' = ?');params.append(value)
     group=None

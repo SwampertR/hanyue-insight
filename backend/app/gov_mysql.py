@@ -317,6 +317,7 @@ MYSQL_TABLES_DDL: list[str] = [
         sql_valid TINYINT NOT NULL DEFAULT 1,
         elapsed_ms DOUBLE NOT NULL DEFAULT 0,
         error_message VARCHAR(500) NOT NULL DEFAULT '',
+        pipeline_steps LONGTEXT,
         created_at VARCHAR(32) NOT NULL,
         KEY idx_qlogs_created (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""",
@@ -473,6 +474,14 @@ def init_gov_mysql_schema(raw_conn: Any | None = None) -> None:
                     cur.execute(
                         "ALTER TABLE kb_groups ADD COLUMN domain_code VARCHAR(32) NOT NULL DEFAULT 'finance' AFTER group_desc"
                     )
+                cur.execute(
+                    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'query_logs' AND COLUMN_NAME = 'pipeline_steps'"
+                )
+                row_ps = cur.fetchone()
+                has_ps = (row_ps[0] if isinstance(row_ps, (list, tuple)) else next(iter(row_ps.values()))) if row_ps else 0
+                if not has_ps:
+                    cur.execute("ALTER TABLE query_logs ADD COLUMN pipeline_steps LONGTEXT AFTER error_message")
             conn.commit()
             _SCHEMA_INITIALIZED = True
             logger.info("Initialized MySQL finance_gov schema (22 tables ready)")

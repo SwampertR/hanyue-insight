@@ -54,9 +54,28 @@ export function Composer({
   variant = 'dock',
 }: Props) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const [typedPlaceholder, setTypedPlaceholder] = useState('');
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setSlashOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSlashOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [slashOpen]);
 
   const reducedMotion = useReducedMotionSafe();
   const visible = useDocumentVisible();
@@ -160,7 +179,7 @@ export function Composer({
 
   return (
     <div className={isHero ? 'composer-hero-dock' : 'composer-dock'}>
-      <div className={`composer-wrap ${isHero ? 'is-hero' : ''}`}>
+      <div ref={wrapRef} className={`composer-wrap ${isHero ? 'is-hero' : ''}`}>
         <AnimatePresence>
           {showPopover && visibleCommands.length > 0 && (
             <motion.div
@@ -186,7 +205,7 @@ export function Composer({
         </AnimatePresence>
 
         <div className={`composer-box ob-surface ${isHero ? 'is-hero' : ''} ${busy ? 'is-busy' : ''} ${focused ? 'is-focused' : ''}`}>
-          {isHero && <span className="composer-stream-border" aria-hidden="true" />}
+          {(isHero || busy) && <span className="composer-stream-border" aria-hidden="true" />}
           <textarea
             ref={areaRef}
             rows={isHero ? 2 : 1}

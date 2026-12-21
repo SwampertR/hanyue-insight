@@ -8,6 +8,7 @@ import './styles/optics.css';
 import './styles/auth.css';
 import './styles/workspace.css';
 import './styles/admin.css';
+import './styles/spatial.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

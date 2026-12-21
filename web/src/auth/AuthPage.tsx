@@ -14,7 +14,7 @@ import { ApiError, api, type Challenge } from '../api';
 import type { Account, Mode } from '../types';
 import { sleep } from '../lib/format';
 import { Starfield } from './Starfield';
-import { Telemetry, Ticker } from './Telemetry';
+import { Telemetry } from './Telemetry';
 import { VerifyOverlay } from './VerifyOverlay';
 import { BrandMark } from '../components/BrandMark';
 import { OB_EASE, useDocumentVisible, useReducedMotionSafe } from '../ui/motion';
@@ -306,22 +306,7 @@ export function AuthPage({ onAuthed }: Props) {
       ) : (
         <canvas ref={canvasRef} className="auth-canvas" aria-hidden="true" />
       )}
-      <div className="auth-matrix" aria-hidden="true" />
-      <div className="auth-scan" aria-hidden="true" />
       <div className="auth-grain" aria-hidden="true" />
-      <div className="auth-hud" aria-hidden="true">
-        <span className="hud-corner tl" />
-        <span className="hud-corner tr" />
-        <span className="hud-corner bl" />
-        <span className="hud-corner br" />
-        <span className="hud-ruler top" />
-        <span className="hud-ruler left" />
-        <span className="hud-cross-x" />
-        <span className="hud-cross-y" />
-        <span className="hud-coord">
-          X <b data-coord-x>0000</b> · Y <b data-coord-y>0000</b>
-        </span>
-      </div>
 
       <header className="auth-top">
         <div className="auth-brand">
@@ -610,8 +595,6 @@ export function AuthPage({ onAuthed }: Props) {
           <p className="auth-legal">会话 8 小时自动失效 · 密码经 scrypt 加盐存储 · 查询全程可溯源</p>
         </motion.section>
       </main>
-
-      <Ticker />
 
       <AnimatePresence>{busy && <VerifyOverlay step={step} granted={phase === 'granted'} demo={demo} />}</AnimatePresence>
     </div>

@@ -25,7 +25,8 @@ from app.compiler import compile_query  # noqa: E402
 from app.database import execute  # noqa: E402
 from app.gov_mysql import translate_sql_for_mysql  # noqa: E402
 from app.governance_ext import FORBIDDEN_SQL_RE, SQL_PRESETS, apply_mask  # noqa: E402
-from app.planner import Clarification, Plan, business_today, faq_plan, rules, validate_plan  # noqa: E402
+from app.planner import Clarification, Plan, business_today, faq_plan, rules, split_subquestions, validate_plan  # noqa: E402
+from app.simulation import monthly_ratio_faq  # noqa: E402
 from app import settings  # noqa: E402
 import seed_demo_data  # noqa: E402
 
@@ -137,6 +138,50 @@ class TestSyntheticDemoDatabase(unittest.TestCase):
             finally:
                 settings.DATA_BACKEND = old_backend
                 settings.SQLITE_PATH = old_sqlite_path
+
+
+class TestMultiIntentDecomposition(unittest.TestCase):
+    def setUp(self) -> None:
+        self.today = date(2026, 12, 7)
+
+    def test_user_screenshot_three_part_overdue_rate_question(self) -> None:
+        q = "当前逾期率多少？上个月的金额逾期率？北京分行逾期率分别是多少"
+        subs = split_subquestions(q)
+        self.assertEqual(len(subs), 3)
+
+        # 1) 全行当前逾期率 -> faq_plan
+        p1 = faq_plan(subs[0][0])
+        self.assertIsNotNone(p1)
+        self.assertEqual(p1.metric, "LOAN_OVERDUE_PRINCIPAL_RATE")
+
+        # 2) 上个月的金额逾期率 -> monthly_ratio_faq
+        m2 = monthly_ratio_faq(subs[1][0], self.today)
+        self.assertEqual(m2, ("LOAN_OVERDUE_PRINCIPAL_RATE", date(2026, 11, 1)))
+
+        # 3) 北京分行逾期率是多少 -> rules with branch_rollup filter & NO polluted start date
+        p3 = rules(subs[2][0], self.today, context_metric=subs[2][1])
+        self.assertEqual(p3.metric, "LOAN_OVERDUE_PRINCIPAL_RATE")
+        self.assertEqual(p3.filters.get("branch_rollup"), "北京分行")
+        self.assertIsNone(p3.start)
+
+    def test_parallel_branches_and_parallel_metrics_and_ellipsis_inheritance(self) -> None:
+        # Parallel branches in one clause
+        b_subs = split_subquestions("北京分行和上海分行的逾期率分别是多少")
+        self.assertEqual(len(b_subs), 2)
+        self.assertEqual(rules(b_subs[0][0], self.today).filters.get("branch_rollup"), "北京分行")
+        self.assertEqual(rules(b_subs[1][0], self.today).filters.get("branch_rollup"), "上海分行")
+
+        # Parallel independent metrics in one clause
+        m_subs = split_subquestions("本月放款金额和交易金额分别是多少")
+        self.assertEqual(len(m_subs), 2)
+        self.assertEqual(rules(m_subs[0][0], self.today).metric, "LOAN_DISBURSE_AMOUNT")
+        self.assertEqual(rules(m_subs[1][0], self.today).metric, "TRANSACTION_AMOUNT")
+
+        # Ellipsis inheritance ("上个月呢？北京分行呢？")
+        e_subs = split_subquestions("当前逾期率多少？上个月呢？北京分行呢？")
+        self.assertEqual(len(e_subs), 3)
+        self.assertEqual(monthly_ratio_faq(e_subs[1][0], self.today), ("LOAN_OVERDUE_PRINCIPAL_RATE", date(2026, 11, 1)))
+        self.assertEqual(rules(e_subs[2][0], self.today).filters.get("branch_rollup"), "北京分行")
 
 
 if __name__ == "__main__":

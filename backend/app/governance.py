@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS query_logs (
     sql_valid INTEGER NOT NULL DEFAULT 1,
     elapsed_ms REAL NOT NULL DEFAULT 0,
     error_message TEXT NOT NULL DEFAULT '',
+    pipeline_steps TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 
@@ -497,6 +498,12 @@ def init_governance() -> None:
 
 # ---------- Query telemetry & FAQ hit hook (called from main.py) ----------
 
+def _ensure_sqlite_migrations(db) -> None:
+    cols = {r[1] for r in db.execute('PRAGMA table_info(query_logs)').fetchall()}
+    if cols and 'pipeline_steps' not in cols:
+        db.execute("ALTER TABLE query_logs ADD COLUMN pipeline_steps TEXT NOT NULL DEFAULT '[]'")
+
+
 def record_query_event(
     *,
     trace_id: str,
@@ -508,15 +515,31 @@ def record_query_event(
     sql_valid: bool = True,
     elapsed_ms: float = 0.0,
     error_message: str = '',
+    pipeline_steps: list[dict[str, Any]] | None = None,
 ) -> None:
     try:
         ts = now_iso()
+        steps_json = json.dumps(pipeline_steps or [], ensure_ascii=False)
         with closing(gov_db()) as db, db:
+            if not is_gov_mysql_enabled():
+                _ensure_sqlite_migrations(db)
             db.execute(
                 """INSERT INTO query_logs
-                   (trace_id, username, question, intent_type, metric_code, sql_text, sql_valid, elapsed_ms, error_message, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (trace_id or str(uuid.uuid4()), username or 'guest', question[:500], intent_type, metric_code, sql_text[:4000], int(sql_valid), round(elapsed_ms, 1), error_message[:500], ts),
+                   (trace_id, username, question, intent_type, metric_code, sql_text, sql_valid, elapsed_ms, error_message, pipeline_steps, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    trace_id or str(uuid.uuid4()),
+                    username or 'guest',
+                    question[:500],
+                    intent_type,
+                    metric_code,
+                    sql_text[:4000],
+                    int(sql_valid),
+                    round(elapsed_ms, 1),
+                    error_message[:500],
+                    steps_json[:8000],
+                    ts,
+                ),
             )
             if intent_type in ('faq', 'llm_sql'):
                 db.execute(
@@ -1076,7 +1099,19 @@ def admin_overview(_=Depends(admin_account)):
         fb_total = db.execute('SELECT COUNT(*) FROM query_feedback').fetchone()[0]
         fb_pos = db.execute('SELECT COUNT(*) FROM query_feedback WHERE helpful = 1').fetchone()[0]
         pending_req = db.execute("SELECT COUNT(*) FROM permission_requests WHERE status = 'pending'").fetchone()[0]
-        recent_logs = [dict(r) for r in db.execute('SELECT * FROM query_logs ORDER BY id DESC LIMIT 30').fetchall()]
+        recent_logs = []
+        for r in db.execute('SELECT * FROM query_logs ORDER BY id DESC LIMIT 30').fetchall():
+            item = dict(r)
+            raw_steps = item.get('pipeline_steps')
+            if isinstance(raw_steps, str):
+                try:
+                    parsed = json.loads(raw_steps)
+                    item['pipeline_steps'] = parsed if isinstance(parsed, list) else []
+                except json.JSONDecodeError:
+                    item['pipeline_steps'] = []
+            elif not isinstance(raw_steps, list):
+                item['pipeline_steps'] = []
+            recent_logs.append(item)
         hot_questions = [
             dict(r)
             for r in db.execute(

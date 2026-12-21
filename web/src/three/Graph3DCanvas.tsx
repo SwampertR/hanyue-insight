@@ -143,9 +143,10 @@ function makeLabelSprite(text: string, dark: boolean, highlight: boolean): THREE
     ctx.fillText(short, 160, 35);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   const sp = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false }),
+    new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }),
   );
   sp.renderOrder = highlight ? 30 : 20;
   sp.scale.set(3.4, 0.72, 1);
@@ -202,6 +203,7 @@ export function Graph3DCanvas({
       setSupported(false);
       return;
     }
+    renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
 
     const dark = theme === 'dark';
@@ -234,6 +236,9 @@ export function Graph3DCanvas({
 
     // 灯光
     scene.add(new THREE.AmbientLight(dark ? 0x99c6ff : 0xffffff, dark ? 0.72 : 1.05));
+    const dirLight = new THREE.DirectionalLight(0xffffff, dark ? 1.15 : 1.4);
+    dirLight.position.set(10, 18, 14);
+    scene.add(dirLight);
     const p1 = new THREE.PointLight(0x5eead4, 24, 60, 1.4);
     p1.position.set(14, 14, 16);
     scene.add(p1);
@@ -251,18 +256,18 @@ export function Graph3DCanvas({
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-    const glowTex = createGlowTexture('#5eead4');
-    const goldTex = createGlowTexture('#f5b74f');
+    const glowTex = createGlowTexture(dark ? '#5eead4' : '#0284c7', undefined, dark);
+    const goldTex = createGlowTexture(dark ? '#f5b74f' : '#d97706', undefined, dark);
     const dust = new THREE.Points(
       dustGeo,
       new THREE.PointsMaterial({
-        size: 0.22,
+        size: dark ? 0.22 : 0.26,
         map: glowTex,
         color: dark ? 0x5eead4 : 0x0284c7,
         transparent: true,
-        opacity: dark ? 0.35 : 0.16,
+        opacity: dark ? 0.35 : 0.28,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
       }),
     );
     scene.add(dust);
@@ -303,11 +308,11 @@ export function Graph3DCanvas({
       const mat = new THREE.MeshStandardMaterial({
         color: col,
         emissive: col,
-        emissiveIntensity: isSelected || matched ? 1.25 : inFocus ? (dark ? 0.62 : 0.28) : 0.12,
-        roughness: 0.22,
-        metalness: 0.35,
+        emissiveIntensity: isSelected || matched ? (dark ? 1.25 : 0.62) : inFocus ? (dark ? 0.62 : 0.22) : 0.1,
+        roughness: dark ? 0.22 : 0.18,
+        metalness: dark ? 0.35 : 0.14,
         transparent: true,
-        opacity: inFocus ? 0.96 : 0.18,
+        opacity: inFocus ? 0.98 : dark ? 0.18 : 0.24,
       });
 
       const mesh = new THREE.Mesh(geom, mat);
@@ -324,10 +329,10 @@ export function Graph3DCanvas({
         const halo = new THREE.Sprite(
           new THREE.SpriteMaterial({
             map: isSelected || matched ? goldTex : glowTex,
-            color: isSelected || matched ? 0xf5b74f : col,
+            color: isSelected || matched ? (dark ? 0xf5b74f : 0xd97706) : col,
             transparent: true,
-            opacity: isSelected || matched ? 0.62 : dark ? 0.38 : 0.2,
-            blending: THREE.AdditiveBlending,
+            opacity: isSelected || matched ? (dark ? 0.62 : 0.45) : dark ? 0.38 : 0.24,
+            blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
             depthWrite: false,
           }),
         );
@@ -368,11 +373,11 @@ export function Graph3DCanvas({
       const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
       const linePts = curve.getPoints(20);
       const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
-      const lineCol = new THREE.Color(isHot ? '#f5b74f' : l.color);
+      const lineCol = new THREE.Color(isHot ? (dark ? '#f5b74f' : '#d97706') : l.color);
       const lineMat = new THREE.LineBasicMaterial({
         color: lineCol,
         transparent: true,
-        opacity: hasFocus ? (isHot ? 0.92 : 0.06) : dark ? 0.42 : 0.34,
+        opacity: hasFocus ? (isHot ? 0.92 : dark ? 0.06 : 0.14) : dark ? 0.42 : 0.48,
         blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
       });
       scene.add(new THREE.Line(lineGeo, lineMat));
@@ -384,12 +389,12 @@ export function Graph3DCanvas({
             map: isHot ? goldTex : glowTex,
             color: lineCol,
             transparent: true,
-            opacity: isHot ? 0.96 : 0.72,
-            blending: THREE.AdditiveBlending,
+            opacity: isHot ? 0.96 : dark ? 0.72 : 0.86,
+            blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
             depthWrite: false,
           }),
         );
-        const s = isHot ? 0.42 : 0.25;
+        const s = isHot ? 0.44 : 0.28;
         sp.scale.set(s, s, 1);
         scene.add(sp);
         flowingParticles.push({

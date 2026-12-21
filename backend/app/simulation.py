@@ -40,9 +40,18 @@ MONTHLY_RATIOS = {
 }
 RELATIVE_MONTHS = {'上上个月': -2, '上上月': -2, '上个月': -1, '上月': -1, '下个月': 1, '下月': 1, '下下个月': 2, '下下月': 2}
 MONTHLY_RATIO_FAQ = re.compile(
-    r'(' + '|'.join(RELATIVE_MONTHS) + r'|[0-9]{4}年[0-9]{1,2}月份?|[0-9]{4}-[0-9]{2}|[0-9]{1,2}月份?)(?:的)?('
+    r'(?:(' + '|'.join(RELATIVE_MONTHS) + r'|[0-9]{4}年[0-9]{1,2}月份?|[0-9]{4}-[0-9]{2}|[0-9]{1,2}月份?)(?:的)?('
     + '|'.join(MONTHLY_RATIOS) + r')(?:是多少|是几|多少|怎么样|如何)?'
+    + r'|(' + '|'.join(MONTHLY_RATIOS) + r')(' + '|'.join(RELATIVE_MONTHS) + r'|[0-9]{4}年[0-9]{1,2}月份?|[0-9]{4}-[0-9]{2}|[0-9]{1,2}月份?)(?:是多少|是几|多少|怎么样|如何)?)'
 )
+
+
+def _clean_monthly_question(question: str) -> str:
+    s = re.sub(r'\s+', '', question).strip('？?。！!；;，,、')
+    s = re.sub(r'^(?:请问|那么|那|还有|以及|另外|顺便问下|顺便看看|再看看|再查下)+', '', s)
+    s = re.sub(r'(?:分别|各自)(?=(?:是多少|是几|多少|怎么样|如何|$))', '', s)
+    s = re.sub(r'[呢呀啊吧嘛]+$', '', s)
+    return s
 
 
 def _resolve_bare_month(month_num: int, today: date) -> date | None:
@@ -58,11 +67,13 @@ def _resolve_bare_month(month_num: int, today: date) -> date | None:
 
 
 def monthly_ratio_faq(question, today):
-    normalized = re.sub(r'\s+', '', question).rstrip('？?。！!')
+    normalized = _clean_monthly_question(question)
     match = MONTHLY_RATIO_FAQ.fullmatch(normalized)
     if not match:
         return None
-    period, label = match.groups()
+    p1, l1, l2, p2 = match.groups()
+    period = p1 or p2
+    label = l1 or l2
     if period in RELATIVE_MONTHS:
         month = month_shift(today, RELATIVE_MONTHS[period])
     else:

@@ -19,6 +19,7 @@ import { areaLayers, chartAnimation, chartTokens, glassTooltip, glowLine } from 
 import type { AdminOverviewData, CatalogMetric, EvalRunDetail, ThemeName } from '../types';
 import { CountUp } from '../ui/CountUp';
 import { useReducedMotionSafe } from '../ui/motion';
+import { formatDurationMs } from '../workspace/PipelineTrace';
 
 interface Props {
   theme: ThemeName;
@@ -477,7 +478,23 @@ export function AdminOverview({ theme, metrics, onToast, onJumpTab }: Props) {
                   <tr key={log.id}>
                     <td className="mono">{log.created_at.slice(5)}</td>
                     <td><strong>{log.username}</strong></td>
-                    <td>{log.question}</td>
+                    <td>
+                      <div>{log.question}</div>
+                      {Array.isArray(log.pipeline_steps) && log.pipeline_steps.length > 0 && (
+                        <div className="adm-step-strip" aria-label="节点耗时">
+                          {log.pipeline_steps.map((s) => (
+                            <span
+                              key={s.id}
+                              className={`adm-step-chip is-${s.status}`}
+                              title={`${s.label} · ${s.status}${typeof s.duration_ms === 'number' ? ` · ${s.duration_ms.toFixed(1)}ms` : ''}${s.detail ? `\n${s.detail}` : ''}`}
+                            >
+                              <span>{s.label}</span>
+                              {typeof s.duration_ms === 'number' && <em>{formatDurationMs(s.duration_ms)}</em>}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span
                         className={`adm-pill ${

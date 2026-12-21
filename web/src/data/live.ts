@@ -16,10 +16,14 @@ function fmtValue(v: number | null, unit: string): { value: string; unit: string
 }
 
 function sourceTag(r: LiveResult) {
+  if (r.data_source === 'hybrid') return '生产库 + 模拟快照';
   return r.data_source === 'simulation' ? '模拟数据' : r.data_source === 'sqlite' ? '合成演示数据' : '生产库 · MySQL';
 }
 
 function parserTag(r: LiveResult) {
+  if (r.multi_intent && r.sub_results && r.sub_results.length > 1) {
+    return `多意图联合识别 · ${r.sub_results.length} 问`;
+  }
   if (r.data_source === 'simulation') return '月度模拟';
   if (r.plan.parser === 'explain') return '口径与血缘解析';
   if (r.plan.parser === 'rules') return '语义规则直达';
@@ -50,7 +54,30 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
     return { text: (p >= 0 ? '+' : '') + num(p * 100, 1) + '%', dir: p > 0 ? 'up' : p < 0 ? 'down' : 'flat', good: p >= 0 } as const;
   };
 
-  if (r.chart === 'number' || (!hasLabel && rows.length <= 1)) {
+  const isMulti = Boolean(r.multi_intent && Array.isArray(r.sub_results) && r.sub_results.length > 1);
+  const subs = r.sub_results ?? [];
+  const sameSubMetric = isMulti && new Set(subs.map((s) => s.metric.code)).size === 1;
+
+  if (isMulti) {
+    for (const sub of subs.slice(0, 4)) {
+      const rawNum = sub.value === null || sub.value === undefined ? null : Number(sub.value);
+      const fv = fmtValue(rawNum, sub.metric.unit);
+      kpis.push({
+        label: sameSubMetric ? sub.short_label : `${sub.metric.name} · ${sub.short_label}`,
+        value: fv.value,
+        unit: fv.unit,
+        hint: sub.question,
+      });
+    }
+    if (subs.length < 4) {
+      kpis.push({
+        label: '联合查询耗时',
+        value: num(elapsed, 0),
+        unit: 'ms',
+        hint: `${subs.length} 个子意图独立编译`,
+      });
+    }
+  } else if (r.chart === 'number' || (!hasLabel && rows.length <= 1)) {
     const v = fmtValue(valid[0] ?? null, unit);
     kpis.push({ label: r.metric.name, value: v.value, unit: v.unit, hint: r.as_of ? '截至 ' + r.as_of : undefined });
     kpis.push({ label: '统计口径', value: r.as_of ? '时点快照' : r.plan.start ? '期间统计' : '当前存量', hint: r.formula ? '见下方口径说明' : undefined });
@@ -114,18 +141,32 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
 
   const scenario = rows.some((row) => 'scenario' in row);
   const asOf = rows.some((row) => 'as_of' in row);
-  const columns = [
-    ...(hasLabel ? [{ key: 'label', label: '分组' }] : []),
-    ...(asOf ? [{ key: 'as_of', label: '快照日期' }] : []),
-    ...(scenario ? [{ key: 'scenario', label: '数据类型' }] : []),
-    { key: 'value', label: `数值（${unit}）`, numeric: true },
-  ];
+  const hasSubQuestion = isMulti && rows.some((row) => 'sub_question' in row);
+  const hasDisplayVal = isMulti && !sameSubMetric && rows.some((row) => 'display_value' in row);
+
+  const columns = hasDisplayVal
+    ? [
+        { key: 'sub_question', label: '子意图问题' },
+        { key: 'metric_name', label: '指标' },
+        { key: 'scope', label: '统计范围 / 口径' },
+        { key: 'display_value', label: '查询结果' },
+      ]
+    : hasSubQuestion
+      ? [
+          { key: 'sub_question', label: '子意图问题' },
+          { key: 'label', label: '对比维度' },
+          { key: 'scope', label: '数据来源与口径' },
+          { key: 'value', label: `数值（${unit}）`, numeric: true },
+        ]
+      : [
+          ...(hasLabel ? [{ key: 'label', label: '分组' }] : []),
+          ...(asOf ? [{ key: 'as_of', label: '快照日期' }] : []),
+          ...(scenario ? [{ key: 'scenario', label: '数据类型' }] : []),
+          { key: 'value', label: `数值（${unit}）`, numeric: true },
+        ];
 
   const followups: Followup[] = [];
   const faqs = opts.catalog?.faqs ?? [];
-  if (r.data_source !== 'simulation' && faqs.some((f) => f.metric === r.metric.code)) {
-    followups.push({ label: `${r.metric.name} · 近 6 个月模拟趋势`, question: `${r.metric.name}近 6 个月模拟趋势`, kind: 'trend', metric: r.metric.code });
-  }
   if (Array.isArray(r.suggestions) && r.suggestions.length > 0) {
     for (const s of r.suggestions) {
       if (followups.length >= 4) break;
@@ -150,10 +191,25 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
 
   return {
     source: r.data_source === 'simulation' ? 'simulation' : 'live',
-    title: r.plan.parser === 'explain' ? `${r.metric.name} · 口径与血缘说明` : r.metric.name,
+    title: isMulti
+      ? sameSubMetric
+        ? `${r.metric.name} · 多意图联合对比`
+        : r.metric.name
+      : r.plan.parser === 'explain'
+        ? `${r.metric.name} · 口径与血缘说明`
+        : r.metric.name,
     metricCode: r.metric.code,
     tags,
-    trace: { tables, lineage: tables, elapsedMs: elapsed, rows: rows.length, sql: statement, parser: r.plan.parser, traceId: r.trace_id },
+    trace: {
+      tables,
+      lineage: tables,
+      elapsedMs: elapsed,
+      rows: rows.length,
+      sql: statement,
+      parser: r.plan.parser,
+      traceId: r.trace_id,
+      steps: Array.isArray(r.pipeline_steps) ? r.pipeline_steps : undefined,
+    },
     kpis,
     chart:
       r.chart === 'number' || !hasLabel
@@ -167,6 +223,10 @@ export function adaptLive(r: LiveResult, question: string, opts: { exportable: b
       columns,
       rows: rows.map((row) => ({
         label: label(row.label),
+        sub_question: (row.sub_question as string) ?? null,
+        metric_name: (row.metric_name as string) ?? null,
+        scope: (row.scope as string) ?? null,
+        display_value: (row.display_value as string) ?? null,
         as_of: (row.as_of as string) ?? null,
         scenario: (row.scenario as string) ?? null,
         value: row.value === null || row.value === undefined ? null : Number(row.value),

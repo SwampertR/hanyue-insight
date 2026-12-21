@@ -59,19 +59,19 @@ const CORE_FRAGMENT = /* glsl */ `
     vec3 V = normalize(vViewPos);
     float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.5);
 
-    vec3 deepObsidian = vec3(0.018, 0.035, 0.075);
+    vec3 deepObsidian = vec3(0.015, 0.032, 0.072);
     vec3 quantSky = vec3(0.22, 0.74, 0.97);
-    vec3 iceCyan = vec3(0.37, 0.92, 0.83);
-    vec3 champagneGold = vec3(0.96, 0.72, 0.31);
+    vec3 iceCyan = vec3(0.42, 0.91, 0.98);
+    vec3 silverIce = vec3(0.82, 0.93, 1.0);
 
     float band = smoothstep(-0.08, 0.16, vDisp);
-    vec3 innerCol = mix(deepObsidian, quantSky * 0.52, band);
-    vec3 rimCol = mix(iceCyan, champagneGold, 0.28 + 0.22 * sin(uTime * 0.9 + vDisp * 12.0));
+    vec3 innerCol = mix(deepObsidian, quantSky * 0.48, band);
+    vec3 rimCol = mix(iceCyan, silverIce, 0.35 + 0.25 * sin(uTime * 0.8 + vDisp * 10.0));
 
-    vec3 col = innerCol + rimCol * fresnel * (1.62 + uWarp * 1.45);
-    col += champagneGold * smoothstep(0.08, 0.19, vDisp) * 0.48;
+    vec3 col = innerCol + rimCol * fresnel * (1.58 + uWarp * 1.45);
+    col += silverIce * smoothstep(0.09, 0.19, vDisp) * 0.32;
 
-    float alpha = clamp(0.56 + fresnel * 0.42, 0.0, 0.96);
+    float alpha = clamp(0.52 + fresnel * 0.44, 0.0, 0.96);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -108,25 +108,25 @@ const TERRAIN_FRAGMENT = /* glsl */ `
   varying float vDist;
 
   void main() {
-    vec2 gridUv = vec2(vUv.x * 46.0, vUv.y * 36.0 - uTime * (0.65 + uWarp * 4.0));
-    vec2 cell = abs(fract(gridUv - 0.5) - 0.5) / fwidth(gridUv);
-    float line = 1.0 - min(min(cell.x, cell.y), 1.0);
+    // Silky volumetric aurora caustic wave (zero cyberpunk wireframe grid)
+    float flow = sin(vUv.x * 7.5 + uTime * 0.32) * cos(vUv.y * 5.2 - uTime * (0.28 + uWarp * 1.6));
+    float caustic = smoothstep(-0.15, 0.88, vElev * 0.78 + flow * 0.36);
+    float ribbon = smoothstep(0.32, 0.92, sin((vUv.y * 6.0 - uTime * 0.36) + vElev * 1.8) * 0.5 + 0.5);
 
-    vec3 sky = vec3(0.22, 0.74, 0.97);
-    vec3 cyan = vec3(0.37, 0.92, 0.83);
-    vec3 gold = vec3(0.96, 0.72, 0.31);
+    vec3 deepSapphire = vec3(0.08, 0.26, 0.58);
+    vec3 glacierSky = vec3(0.22, 0.74, 0.97);
+    vec3 iceCyan = vec3(0.4, 0.91, 0.98);
 
-    float peak = smoothstep(0.18, 0.82, vElev);
-    vec3 lineColor = mix(sky, cyan, smoothstep(-0.3, 0.4, vElev));
-    lineColor = mix(lineColor, gold, peak * 0.72);
+    vec3 col = mix(deepSapphire, glacierSky, caustic);
+    col = mix(col, iceCyan, ribbon * caustic * 0.52);
 
-    float radialFade = 1.0 - smoothstep(10.0, 34.0, vDist);
-    float edgeFade = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x)
-                   * smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+    float radialFade = 1.0 - smoothstep(8.0, 32.0, vDist);
+    float edgeFade = smoothstep(0.0, 0.24, vUv.x) * smoothstep(1.0, 0.76, vUv.x)
+                   * smoothstep(0.0, 0.24, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
 
-    float alpha = line * radialFade * edgeFade * (0.42 + peak * 0.35 + uWarp * 0.25);
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(lineColor, alpha);
+    float alpha = (0.07 + caustic * 0.14 + ribbon * 0.07 + uWarp * 0.16) * radialFade * edgeFade;
+    if (alpha < 0.005) discard;
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 

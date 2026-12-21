@@ -44,8 +44,9 @@ function createTextSprite(text: string, color: string, bgColor?: string): THREE.
     ctx.fillText(label, 128, 33);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
   const sprite = new THREE.Sprite(mat);
   sprite.scale.set(2.35, 0.58, 1);
   return sprite;
@@ -72,18 +73,18 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = createRenderer(host, { alpha: false, maxDpr: 1.5 });
+      renderer = createRenderer(host, { alpha: true, maxDpr: 1.5 });
     } catch {
       setSupported(false);
       return;
     }
     const tokens = chartTokens(theme);
     const dark = tokens.dark;
-    renderer.setClearColor(dark ? 0x050914 : 0xf1f5f9, 1);
+    renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(dark ? 0x050914 : 0xf1f5f9);
+    scene.background = null;
 
     const width = Math.max(240, host.clientWidth);
     const heightPx = Math.max(220, host.clientHeight);
@@ -136,26 +137,27 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
     goldLight.position.set(7, 5, -5);
     scene.add(goldLight);
 
-    // 1. 全息镜面底座平台 + 精密坐标网格
+    // 1. 半透明玻璃镜面底座平台 + 柔和衰减网格
     const basePlatform = new THREE.Mesh(
-      new THREE.BoxGeometry(spanX + 2.2, 0.16, spanZ + 2.0),
-      new THREE.MeshStandardMaterial({
-        color: dark ? 0x070c16 : 0xe8eff7,
-        metalness: 0.45,
-        roughness: 0.35,
+      new THREE.BoxGeometry(spanX + 2.2, 0.14, spanZ + 2.0),
+      new THREE.MeshPhysicalMaterial({
+        color: dark ? 0x0c1628 : 0xffffff,
+        metalness: 0.18,
+        roughness: 0.16,
+        clearcoat: 1.0,
         transparent: true,
-        opacity: dark ? 0.88 : 0.94,
+        opacity: dark ? 0.34 : 0.46,
       }),
     );
-    basePlatform.position.set(0, -0.09, 0);
+    basePlatform.position.set(0, -0.08, 0);
     scene.add(basePlatform);
 
     const baseRim = new THREE.LineSegments(
       new THREE.EdgesGeometry(basePlatform.geometry),
       new THREE.LineBasicMaterial({
-        color: dark ? 0x5eead4 : 0x0284c7,
+        color: dark ? 0x7dd3fc : 0x0284c7,
         transparent: true,
-        opacity: dark ? 0.42 : 0.3,
+        opacity: dark ? 0.36 : 0.24,
       }),
     );
     baseRim.position.copy(basePlatform.position);
@@ -169,7 +171,7 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
     );
     grid.position.y = 0.005;
     (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = dark ? 0.45 : 0.55;
+    (grid.material as THREE.Material).opacity = dark ? 0.22 : 0.28;
     scene.add(grid);
 
     // 2. 构建发光半透明 3D 玻璃柱体
@@ -183,8 +185,8 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
       baseEmissive: number;
     }[] = [];
 
-    const glowTex = createGlowTexture(dark ? '#5eead4' : '#0284c7');
-    const goldGlowTex = createGlowTexture('#f5b74f');
+    const glowTex = createGlowTexture(dark ? '#5eead4' : '#0284c7', undefined, dark);
+    const goldGlowTex = createGlowTexture(dark ? '#f5b74f' : '#d97706', undefined, dark);
 
     effectiveBars.forEach((series, sIdx) => {
       const nums = series.data.map((v) => (v === null || v === undefined ? 0 : Math.abs(Number(v))));
@@ -215,13 +217,15 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
         const barMat = new THREE.MeshPhysicalMaterial({
           color: colorObj,
           emissive: colorObj,
-          emissiveIntensity: dark ? 0.38 : 0.16,
-          roughness: 0.16,
-          metalness: 0.18,
+          emissiveIntensity: dark ? 0.28 : 0.12,
+          roughness: 0.08,
+          metalness: 0.12,
+          transmission: 0.32,
+          ior: 1.45,
           transparent: true,
-          opacity: dark ? 0.88 : 0.92,
+          opacity: dark ? 0.68 : 0.78,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.12,
+          clearcoatRoughness: 0.08,
         });
 
         const barMesh = new THREE.Mesh(boxGeo, barMat);
@@ -230,10 +234,22 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
           seriesName: series.name,
           valueText: raw === null || raw === undefined ? '—' : `${num(raw, 2)}${series.unit ? ` ${series.unit}` : ''}`,
           color: barColorHex,
-          baseEmissive: dark ? 0.34 : 0.14,
+          baseEmissive: dark ? 0.28 : 0.12,
         };
         barGroup.add(barMesh);
         pickables.push(barMesh);
+
+        // 顶部冰晶高亮封口板（Glowing Crystal Cap）
+        const capMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(barW * 0.98, 0.055, barW * 0.98),
+          new THREE.MeshBasicMaterial({
+            color: dark ? 0xe0f2fe : 0xffffff,
+            transparent: true,
+            opacity: dark ? 0.88 : 0.92,
+          }),
+        );
+        capMesh.position.set(0, h + 0.025, 0);
+        barGroup.add(capMesh);
 
         // 柱体荧光边缘线框
         const edgeLine = new THREE.LineSegments(
@@ -252,8 +268,8 @@ export function Chart3DCanvas({ spec, theme, height, fullscreen = false }: Props
             map: cIdx === 0 ? goldGlowTex : glowTex,
             color: colorObj,
             transparent: true,
-            opacity: dark ? 0.85 : 0.45,
-            blending: THREE.AdditiveBlending,
+            opacity: dark ? 0.85 : 0.56,
+            blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
             depthWrite: false,
           }),
         );

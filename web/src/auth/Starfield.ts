@@ -229,74 +229,24 @@ export class Starfield {
     this.drawRipples(dt);
   }
 
-  /** Layer 1: 3D 透视坐标地平线网格 + 轨道光脉冲 */
-  private drawGrid(dt: number, alpha: number, warp: number) {
+  /** Layer 1: Soft volumetric horizon glow (de-gridded VisionOS spatial fallback) */
+  private drawGrid(_dt: number, alpha: number, warp: number) {
     if (alpha < 0.02) return;
-    const { ctx, w, h, mouse, time } = this;
-    const horizon = h * 0.59;
-    const vx = w * 0.5 + (mouse.sx - 0.5) * -88;
-    const spacing = w / 9;
+    const { ctx, w, h, mouse } = this;
+    void this.pulses;
+    void this.gridGradient;
+    const cx = w * 0.42 + (mouse.sx - 0.5) * -60;
+    const cy = h * 0.62 + (mouse.sy - 0.5) * -32;
+    const radius = Math.max(w, h) * (0.48 + warp * 0.12);
 
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = this.gridGradient ?? 'rgba(56,189,248,0.1)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = -14; i <= 14; i++) {
-      ctx.moveTo(vx + i * spacing * 0.075, horizon);
-      ctx.lineTo(vx + i * spacing * (1.35 + warp * 0.35), h + 4);
-    }
-    const rows = 16;
-    const phase = (time * (0.14 + warp * 0.9)) % 1;
-    for (let k = 0; k < rows; k++) {
-      const p = (k + phase) / rows;
-      const y = horizon + (h - horizon) * p * p;
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-    }
-    ctx.stroke();
-
-    // 沿透视轨流动的金融脉冲
-    ctx.lineCap = 'round';
-    const step = dt > 0 ? dt : 0;
-    for (const pulse of this.pulses) {
-      pulse.p += pulse.speed * (1 + warp * 4.5) * step;
-      if (pulse.p > 1) {
-        pulse.p = 0;
-        pulse.lane = Math.round(Math.random() * 18) - 9;
-      }
-      const p = pulse.p * pulse.p;
-      const x0 = vx + pulse.lane * spacing * 0.075;
-      const x1 = vx + pulse.lane * spacing * 1.35;
-      const len = 0.085 + warp * 0.08;
-      const a = Math.max(0, p - len);
-      const ax = x0 + (x1 - x0) * a;
-      const ay = horizon + (h - horizon) * a;
-      const bx = x0 + (x1 - x0) * p;
-      const by = horizon + (h - horizon) * p;
-      const grad = ctx.createLinearGradient(ax, ay, bx, by);
-      const rgb = pulse.gold ? '245,183,79' : '94,234,212';
-      grad.addColorStop(0, `rgba(${rgb},0)`);
-      grad.addColorStop(1, `rgba(${rgb},${(0.18 + 0.56 * pulse.p).toFixed(3)})`);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1 + pulse.p * 1.6;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-    }
-
-    // 地平线光学微光带 + 坐标刻度
-    const hg = ctx.createLinearGradient(0, 0, w, 0);
-    hg.addColorStop(0, 'rgba(56,189,248,0)');
-    hg.addColorStop(0.5, 'rgba(94,234,212,0.34)');
-    hg.addColorStop(1, 'rgba(56,189,248,0)');
-    ctx.strokeStyle = hg;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, horizon);
-    ctx.lineTo(w, horizon);
-    ctx.stroke();
+    ctx.globalAlpha = alpha * 0.62;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    g.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+    g.addColorStop(0.45, 'rgba(45, 212, 191, 0.09)');
+    g.addColorStop(1, 'rgba(3, 5, 11, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 

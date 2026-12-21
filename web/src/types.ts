@@ -63,6 +63,15 @@ export interface Followup {
   metric?: string;
 }
 
+export interface PipelineStep {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'skipped' | 'error';
+  duration_ms?: number | null;
+  duration_s?: number | null;
+  detail?: string;
+}
+
 export interface Trace {
   tables: string[];
   lineage: string[];
@@ -71,6 +80,7 @@ export interface Trace {
   sql: string;
   parser?: string;
   traceId?: string;
+  steps?: PipelineStep[];
 }
 
 export interface Answer {
@@ -107,6 +117,7 @@ export interface Turn {
   suggestions?: string[];
   retryable?: boolean;
   feedback?: 'up' | 'down';
+  pipelineSteps?: PipelineStep[];
   startedAt: number;
 }
 
@@ -297,6 +308,7 @@ export interface QueryLogItem {
   sql_valid: number;
   elapsed_ms: number;
   error_message: string;
+  pipeline_steps?: PipelineStep[];
   created_at: string;
 }
 
@@ -684,6 +696,7 @@ export interface KbProgressEvent {
   status: string;
   done_list: string[];
   running_list: string[];
+  durations?: Record<string, number>;
 }
 
 export interface KbGraphNode {

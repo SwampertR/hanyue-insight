@@ -26,7 +26,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Account, Domain, Mode, Session, ThemeName } from '../types';
 import { relativeDay } from '../lib/format';
 import { BrandMark } from '../components/BrandMark';
@@ -112,7 +112,27 @@ export function Sidebar({
   onTrialNotice,
 }: Props) {
   const [dsOpen, setDsOpen] = useState(false);
-  const [govOpen, setGovOpen] = useState(true);
+  // 非管理员默认收起中台治理分组，降低侧栏视觉噪音（点击仍可展开预览）
+  const [govOpen, setGovOpen] = useState(() => mode === 'live' && account.role === 'admin');
+  const dsWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!dsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dsWrapRef.current && !dsWrapRef.current.contains(e.target as Node)) {
+        setDsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDsOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [dsOpen]);
 
   const isAdmin = mode === 'live' && account.role === 'admin';
   const isGuest = mode === 'demo' || account.role === 'guest';
@@ -142,8 +162,9 @@ export function Sidebar({
   const initial = (account.username || '越').slice(0, 1).toUpperCase();
 
   const handleNav = (next: NavTab) => {
+    setDsOpen(false);
     onTab(next);
-    if (window.innerWidth < 1024) onClose();
+    if (window.innerWidth <= 768) onClose();
   };
 
   return (
@@ -168,7 +189,7 @@ export function Sidebar({
         </button>
 
         {/* Data source status capsule */}
-        <div className="ds-wrap">
+        <div className="ds-wrap" ref={dsWrapRef}>
           <button type="button" className="ds-capsule" onClick={() => setDsOpen((v) => !v)} aria-expanded={dsOpen}>
             <span className={`ds-dot ${mode === 'demo' || domain === 'demo' || dbStatus.ok ? 'ok' : 'warn'}`} />
             <Database size={13} className="ds-ico" />

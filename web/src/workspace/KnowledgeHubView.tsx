@@ -40,6 +40,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { api, kbImportStream, kbQueryStream } from '../api';
 import { KbKnowledgeGraph } from './KbKnowledgeGraph';
+import { formatDurationSec } from './PipelineTrace';
 import { safeHttpUrl, uid } from '../lib/format';
 import type { Account, KbCitation, KbDomainCode, KbDomainInfo, KbDomainOption, KbGroup, KbImportTask, KbOverview, KbUnit, Mode } from '../types';
 import { CountUp } from '../ui/CountUp';
@@ -71,6 +72,7 @@ interface KbTurn {
   cacheNote?: string;
   doneList: string[];
   runningList: string[];
+  durations?: Record<string, number>;
   answer: string;
   citations: KbCitation[];
   elapsedMs?: number;
@@ -831,6 +833,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
         enableWebSearch: isAdmin ? enableWebSearch : false,
         doneList: [],
         runningList: [isAdmin ? '业务域路由' : '检索 FAQ 极速缓存'],
+        durations: {},
         answer: '',
         citations: [],
       },
@@ -853,7 +856,14 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
             if (ragCtrl.signal.aborted) return;
             setTurns((prev) =>
               prev.map((t) =>
-                t.id === turnId ? { ...t, doneList: ev.done_list, runningList: ev.running_list } : t,
+                t.id === turnId
+                  ? {
+                      ...t,
+                      doneList: ev.done_list,
+                      runningList: ev.running_list,
+                      durations: ev.durations ? { ...(t.durations ?? {}), ...ev.durations } : t.durations,
+                    }
+                  : t,
               ),
             );
           },
@@ -897,6 +907,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                         ? RAG_PIPELINE_STEPS_WITH_MCP
                         : RAG_PIPELINE_STEPS_LOCAL,
                 runningList: [],
+                durations: result.durations ? { ...(t.durations ?? {}), ...result.durations } : t.durations,
                 answer: result.answer || t.answer,
                 citations: result.citations || [],
                 elapsedMs: Date.now() - startedAt,
@@ -1308,18 +1319,40 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                                   </span>
                                 )}
                               </div>
-                              {turn.elapsedMs != null && (
-                                <em className="kb-elapsed num">{(turn.elapsedMs / 1000).toFixed(2)}s</em>
-                              )}
+                              {turn.elapsedMs != null && (() => {
+                                const nodeSum = Object.values(turn.durations ?? {}).reduce(
+                                  (acc, v) => acc + (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0),
+                                  0,
+                                );
+                                return (
+                                  <em
+                                    className="kb-elapsed num"
+                                    title={
+                                      nodeSum > 0
+                                        ? `端到端耗时 ${(turn.elapsedMs / 1000).toFixed(2)}s · 各节点累计 ${nodeSum.toFixed(2)}s`
+                                        : `端到端耗时 ${(turn.elapsedMs / 1000).toFixed(2)}s`
+                                    }
+                                  >
+                                    {(turn.elapsedMs / 1000).toFixed(2)}s
+                                  </em>
+                                );
+                              })()}
                             </div>
                             <div className="kb-pipe-steps ob-pipe-flow">
                               {(turn.enableWebSearch ? RAG_PIPELINE_STEPS_WITH_MCP : RAG_PIPELINE_STEPS_LOCAL).map((step, sIdx, arr) => {
                                 const isDone = turn.doneList.includes(step);
                                 const isRun = turn.runningList.includes(step);
+                                const durSec = turn.durations?.[step];
+                                const hasDur = typeof durSec === 'number' && Number.isFinite(durSec) && durSec >= 0;
                                 return (
                                   <span key={step} className="kb-pipe-node-wrap">
                                     <span
                                       className={`kb-pipe-step ${isDone ? 'done' : isRun ? 'running' : ''}`}
+                                      title={
+                                        hasDur
+                                          ? `${step} · 耗时 ${durSec.toFixed(3)}s (${(durSec * 1000).toFixed(1)}ms)`
+                                          : step
+                                      }
                                     >
                                       {isDone ? (
                                         <CheckCircle2 size={11} />
@@ -1329,6 +1362,7 @@ export function KnowledgeHubView({ account, mode, onToast, onSwitchLogin }: Prop
                                         <span className="kb-step-dot" />
                                       )}
                                       {step}
+                                      {hasDur && <em className="kb-step-dur">{formatDurationSec(durSec)}</em>}
                                     </span>
                                     {sIdx < arr.length - 1 && (
                                       <span className={`kb-pipe-conn ${isDone ? 'lit' : isRun ? 'flowing' : ''}`} aria-hidden="true" />

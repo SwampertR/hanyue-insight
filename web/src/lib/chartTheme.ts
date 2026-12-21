@@ -67,6 +67,8 @@ export interface AreaLayersConfig {
 export interface RoundBarConfig {
   borderRadius: [number, number, number, number];
   color: echarts.graphic.LinearGradient;
+  borderColor?: string;
+  borderWidth?: number;
   shadowColor: string;
   shadowBlur: number;
   shadowOffsetY: number;
@@ -107,20 +109,20 @@ export function chartTokens(theme: ThemeName): ChartTokens {
     ink: dark ? '#CBD5E1' : '#334155',
     inkStrong: dark ? '#F1F5F9' : '#0F172A',
     muted: dark ? '#94A3B8' : '#64748B',
-    gridLine: dark ? 'rgba(148, 197, 255, 0.1)' : 'rgba(15, 23, 42, 0.08)',
-    surfaceBg: dark ? '#080C14' : '#FFFFFF',
-    tooltipBg: dark ? 'rgba(8, 12, 20, 0.72)' : 'rgba(255, 255, 255, 0.88)',
-    tooltipBorder: dark ? 'rgba(148, 197, 255, 0.18)' : 'rgba(15, 23, 42, 0.12)',
+    gridLine: dark ? 'rgba(186, 230, 253, 0.08)' : 'rgba(15, 23, 42, 0.07)',
+    surfaceBg: dark ? '#04070E' : '#F8FAFC',
+    tooltipBg: dark ? 'rgba(12, 19, 34, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+    tooltipBorder: dark ? 'rgba(186, 230, 253, 0.24)' : 'rgba(148, 163, 184, 0.28)',
     pos: dark ? '#34D399' : '#047857',
     neg: dark ? '#FB7185' : '#E11D48',
     gold: dark ? '#F5B74F' : '#B7791F',
-    cyan: dark ? '#5EEAD4' : '#0D9488',
+    cyan: dark ? '#67E8F9' : '#0D9488',
     sky: dark ? '#38BDF8' : '#0284C7',
   };
 }
 
 /**
- * 磨砂玻璃 Tooltip 与高精度十字准线配置（兼容 echarts 与 echarts/core）。
+ * VisionOS 液态磨砂玻璃 Tooltip 与激光十字准线配置（兼容 echarts 与 echarts/core）。
  */
 export function glassTooltip(
   theme: ThemeName,
@@ -132,27 +134,27 @@ export function glassTooltip(
     backgroundColor: t.tooltipBg,
     borderColor: t.tooltipBorder,
     borderWidth: 1,
-    padding: [10, 14],
+    padding: [11, 15],
     textStyle: { color: t.inkStrong, fontSize: 12 },
     extraCssText: t.dark
-      ? 'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,0.5);'
-      : 'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,0.12);',
+      ? 'backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),0 18px 42px -12px rgba(0,0,0,0.68);'
+      : 'backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.95),0 16px 36px -12px rgba(15,23,42,0.18);',
     axisPointer: {
       type: 'cross',
       lineStyle: {
-        color: t.dark ? 'rgba(94, 234, 212, 0.45)' : 'rgba(2, 132, 199, 0.35)',
+        color: t.dark ? 'rgba(103, 232, 249, 0.52)' : 'rgba(2, 132, 199, 0.42)',
         width: 1,
       },
       crossStyle: {
-        color: t.dark ? 'rgba(94, 234, 212, 0.35)' : 'rgba(2, 132, 199, 0.25)',
+        color: t.dark ? 'rgba(103, 232, 249, 0.36)' : 'rgba(2, 132, 199, 0.28)',
         width: 1,
       },
       shadowStyle: {
-        color: t.dark ? 'rgba(56, 189, 248, 0.06)' : 'rgba(2, 132, 199, 0.05)',
+        color: t.dark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(2, 132, 199, 0.06)',
       },
       label: {
-        backgroundColor: t.dark ? '#141B2A' : '#0F172A',
-        color: '#F1F5F9',
+        backgroundColor: t.dark ? 'rgba(14, 22, 38, 0.85)' : '#0F172A',
+        color: '#F4F8FF',
         fontSize: 11,
       },
     },
@@ -166,18 +168,18 @@ export function glowLine(color: string, theme: ThemeName): GlowLineConfig {
   const t = chartTokens(theme);
   return {
     lineStyle: {
-      width: 2.4,
+      width: 2.6,
       color,
-      shadowColor: withAlpha(color, t.dark ? 0.52 : 0.24),
-      shadowBlur: 12,
+      shadowColor: withAlpha(color, t.dark ? 0.62 : 0.28),
+      shadowBlur: 16,
       shadowOffsetY: 3,
     },
     itemStyle: {
-      color,
-      borderWidth: 2,
-      borderColor: t.surfaceBg,
-      shadowColor: withAlpha(color, t.dark ? 0.52 : 0.22),
-      shadowBlur: 8,
+      color: t.dark ? '#F4F8FF' : '#FFFFFF',
+      borderWidth: 2.4,
+      borderColor: color,
+      shadowColor: withAlpha(color, t.dark ? 0.65 : 0.32),
+      shadowBlur: 12,
     },
   };
 }
@@ -190,27 +192,30 @@ export function areaLayers(color: string, theme: ThemeName): AreaLayersConfig {
   return {
     opacity: dark ? 1 : 0.82,
     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-      { offset: 0, color: withAlpha(color, 0.32) },
-      { offset: 0.62, color: withAlpha(color, 0.08) },
+      { offset: 0, color: withAlpha(color, dark ? 0.34 : 0.26) },
+      { offset: 0.62, color: withAlpha(color, dark ? 0.09 : 0.07) },
       { offset: 1, color: withAlpha(color, 0) },
     ]),
   };
 }
 
 /**
- * 圆角微光柱状图样式。
+ * VisionOS 冰晶光学柱状图样式：半透明渐变光柱 + 顶部高光描边封口 + 柔和外发光。
  */
 export function roundBar(color: string, theme: ThemeName): RoundBarConfig {
   const dark = theme === 'dark';
   return {
-    borderRadius: [6, 6, 0, 0],
+    borderRadius: [8, 8, 2, 2],
     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-      { offset: 0, color },
-      { offset: 1, color: withAlpha(color, dark ? 0.36 : 0.62) },
+      { offset: 0, color: withAlpha(color, dark ? 0.92 : 0.86) },
+      { offset: 0.18, color: withAlpha(color, dark ? 0.62 : 0.64) },
+      { offset: 1, color: withAlpha(color, dark ? 0.14 : 0.18) },
     ]),
-    shadowColor: withAlpha(color, dark ? 0.35 : 0.16),
-    shadowBlur: 10,
-    shadowOffsetY: 2,
+    borderColor: withAlpha('#ffffff', dark ? 0.36 : 0.65),
+    borderWidth: 1,
+    shadowColor: withAlpha(color, dark ? 0.44 : 0.2),
+    shadowBlur: 16,
+    shadowOffsetY: -1,
   };
 }
 

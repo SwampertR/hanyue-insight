@@ -47,6 +47,7 @@ import type {
   GovProfile,
   MetaTable,
   Mode,
+  PipelineStep,
   SchemaTableItem,
   Session,
   ThemeName,
@@ -62,11 +63,12 @@ import { CommandPalette } from './CommandPalette';
 import { Composer } from './Composer';
 import { KnowledgeHubView } from './KnowledgeHubView';
 import { MyRequestsView } from './MyRequestsView';
+import { PipelineTrace } from './PipelineTrace';
 import { Sidebar, type NavTab } from './Sidebar';
 
 const SESSIONS_KEY = 'zg.sessions.v2';
 const FAVS_KEY = 'zg.favorites.v2';
-const THEME_KEY = 'zg.theme.v2';
+const THEME_KEY = 'zg.theme.v3';
 
 const WelcomeCore3D = lazy(() =>
   import('../three/WelcomeCore3D').then((m) => ({ default: m.WelcomeCore3D })),
@@ -88,10 +90,12 @@ function NeuralThinkingCard({
   stage,
   stageText,
   startedAt,
+  pipelineSteps,
 }: {
   stage: number;
   stageText?: string;
   startedAt: number;
+  pipelineSteps?: PipelineStep[];
 }) {
   const visible = useDocumentVisible();
   const reducedMotion = useReducedMotionSafe();
@@ -108,6 +112,7 @@ function NeuralThinkingCard({
 
   const visualIdx = VISUAL_STAGE_MAP[Math.min(VISUAL_STAGE_MAP.length - 1, Math.max(0, stage))] ?? 0;
   const elapsedLabel = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(2)}s` : `${elapsedMs}ms`;
+  const hasLiveSteps = Boolean(pipelineSteps && pipelineSteps.length > 0);
 
   return (
     <div className="thinking-card ob-surface ob-neural-card" role="status" aria-live="polite">
@@ -123,28 +128,32 @@ function NeuralThinkingCard({
         </span>
       </div>
 
-      <div className={`ob-neural-track ${reducedMotion ? 'is-reduced' : ''}`}>
-        {NEURAL_STEPS.map((label, idx) => {
-          const isDone = idx < visualIdx;
-          const isActive = idx === visualIdx;
-          const stateCls = isDone ? 'done' : isActive ? 'active' : 'pending';
-          return (
-            <div key={label} className={`ob-neural-step ${stateCls}`}>
-              <div className="ob-neural-node-row">
-                <span className="ob-neural-node">
-                  {isDone ? <Check size={11} strokeWidth={3} /> : <i />}
-                </span>
-                {idx < NEURAL_STEPS.length - 1 && (
-                  <span className={`ob-neural-beam ${idx < visualIdx ? 'is-lit' : idx === visualIdx ? 'is-flowing' : ''}`}>
-                    {idx <= visualIdx && <span className="ob-beam-pulse" aria-hidden="true" />}
+      {hasLiveSteps ? (
+        <PipelineTrace steps={pipelineSteps} totalMs={elapsedMs} variant="live" />
+      ) : (
+        <div className={`ob-neural-track ${reducedMotion ? 'is-reduced' : ''}`}>
+          {NEURAL_STEPS.map((label, idx) => {
+            const isDone = idx < visualIdx;
+            const isActive = idx === visualIdx;
+            const stateCls = isDone ? 'done' : isActive ? 'active' : 'pending';
+            return (
+              <div key={label} className={`ob-neural-step ${stateCls}`}>
+                <div className="ob-neural-node-row">
+                  <span className="ob-neural-node">
+                    {isDone ? <Check size={11} strokeWidth={3} /> : <i />}
                   </span>
-                )}
+                  {idx < NEURAL_STEPS.length - 1 && (
+                    <span className={`ob-neural-beam ${idx < visualIdx ? 'is-lit' : idx === visualIdx ? 'is-flowing' : ''}`}>
+                      {idx <= visualIdx && <span className="ob-beam-pulse" aria-hidden="true" />}
+                    </span>
+                  )}
+                </div>
+                <span className="ob-neural-label">{label}</span>
               </div>
-              <span className="ob-neural-label">{label}</span>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -291,7 +300,7 @@ interface Props {
 export function Workspace({ account, mode, onLogout }: Props) {
   const reducedMotion = useReducedMotionSafe();
   const [theme, setTheme] = useState<ThemeName>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
-  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 900 : true));
   const [cmdOpen, setCmdOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [tab, setTab] = useState<NavTab>('chat');
@@ -616,16 +625,25 @@ export function Workspace({ account, mode, onLogout }: Props) {
       try {
         const result = await askStream(
           question,
-          (stage, message) => {
-            const idx = stage === 'received' ? 0 : stage === 'faq' || stage === 'model' ? 1 : 2;
-            updateTurn(sessionId, turnId, { stage: idx, stageText: message });
+          (stage, message, meta) => {
+            const idx = stage === 'received' ? 0 : stage === 'faq' || stage === 'model' ? 1 : stage === 'merge' ? 3 : 2;
+            updateTurn(sessionId, turnId, {
+              stage: idx,
+              stageText: message,
+              ...(meta?.steps ? { pipelineSteps: meta.steps } : {}),
+            });
           },
           ctrl.signal,
           prevAnswered ? { metric: prevAnswered.answer?.metricCode, question: prevAnswered.question } : undefined,
         );
         if (ctrl.signal.aborted) return;
         const answer = adaptLive(result, question, { exportable: account.role !== 'viewer', catalog });
-        updateTurn(sessionId, turnId, { status: 'done', stage: 3, answer });
+        updateTurn(sessionId, turnId, {
+          status: 'done',
+          stage: 3,
+          answer,
+          ...(answer.trace.steps ? { pipelineSteps: answer.trace.steps } : {}),
+        });
         scrollToBottom(true);
       } catch (err) {
         if ((err as Error).name === 'AbortError' || ctrl.signal.aborted) return;
@@ -639,6 +657,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
           error: e.message || '查询失败，请重试。',
           errorKind: e.kind || (e.status === 422 ? 'clarification' : e.status === 403 ? 'trial_restricted' : 'error'),
           suggestions: e.suggestions,
+          pipelineSteps: e.pipelineSteps,
           retryable: e.status >= 500 || e.status === 0,
         });
         scrollToBottom();
@@ -863,60 +882,87 @@ export function Workspace({ account, mode, onLogout }: Props) {
     }
 
     if (isWelcome) {
+      const heroCoreSize = typeof window !== 'undefined' && window.innerWidth < 768 ? 132 : 280;
+      const heroItem = {
+        hidden: { opacity: 0, y: 18 },
+        show: { opacity: 1, y: 0, transition: { duration: 0.62, ease: OB_EASE } },
+      };
+      const heroStage = {
+        hidden: { opacity: 0, scale: 0.86 },
+        show: { opacity: 1, scale: 1, transition: { duration: 0.95, ease: OB_EASE } },
+      };
       return (
         <motion.section
-          className="welcome ob-welcome"
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: OB_EASE }}
+          className="welcome ob-welcome ob-hero"
+          initial={reducedMotion ? false : 'hidden'}
+          animate="show"
+          variants={{ hidden: {}, show: { transition: { staggerChildren: 0.09, delayChildren: 0.05 } } }}
         >
-          <div className="welcome-emblem ob-welcome-emblem is-3d">
-            <span className="welcome-halo" aria-hidden="true" />
-            <Suspense
-              fallback={
-                <>
-                  <span className="welcome-orbit welcome-orbit--outer" aria-hidden="true" />
-                  <span className="welcome-orbit welcome-orbit--inner" aria-hidden="true" />
-                  <BrandMark size={48} animated />
-                </>
-              }
-            >
-              <WelcomeCore3D theme={theme} pulseKey={input.length} busy={busy} size={172} />
-            </Suspense>
-          </div>
+          <motion.div className="hero-stage" variants={heroStage}>
+            <span className="hero-beam" aria-hidden="true" />
+            <span className="hero-floor" aria-hidden="true" />
+            <div className="welcome-emblem ob-welcome-emblem is-3d is-hero">
+              <span className="welcome-halo" aria-hidden="true" />
+              <Suspense
+                fallback={
+                  <>
+                    <span className="welcome-orbit welcome-orbit--outer" aria-hidden="true" />
+                    <span className="welcome-orbit welcome-orbit--inner" aria-hidden="true" />
+                    <BrandMark size={48} animated />
+                  </>
+                }
+              >
+                <WelcomeCore3D theme={theme} pulseKey={input.length} busy={busy} size={heroCoreSize} />
+              </Suspense>
+            </div>
+          </motion.div>
 
-          <h1 className="welcome-title">
-            {greeting()}，{account.username}。
-          </h1>
-          <p className="welcome-sub">
-            今天想洞察哪部分金融业务数据？涵盖客户、账户、交易、理财、信贷、风控与催收。
+          <motion.span className="hero-eyebrow" variants={heroItem}>
+            <i aria-hidden="true" />
+            {greeting()}，{account.username} · HANYUE INSIGHT
+          </motion.span>
+
+          <motion.h1 className="welcome-title hero-title" variants={heroItem}>
+            一句话，<span className="hero-title-accent">看穿每一比特金融真相</span>
+          </motion.h1>
+          <motion.p className="welcome-sub" variants={heroItem}>
+            涵盖客户、账户、交易、理财、信贷、风控与催收 —— 语义层编译只读 SQL，结论可追溯、可审计。
             {mode === 'live' && account.role === 'viewer' && !account.branch && (
               <span className="trial-inline-chip"> · 当前为只读试用账号，可在数据字典申请更多权限</span>
             )}
-          </p>
+          </motion.p>
 
-          <motion.div
-            layoutId="composer-shell"
-            className="composer-hero-shell"
-            transition={reducedMotion ? { duration: 0.14 } : OB_SPRING}
-          >
-            <Composer
-              variant="hero"
-              value={input}
-              onChange={setInput}
-              onSend={(q) => runQuery(q)}
-              onClearSession={handleNewChat}
-              busy={busy}
-              mode={mode}
-              domain={domain}
-              onDomain={setDomain}
-            />
+          <motion.div variants={heroItem} className="hero-composer-wrap">
+            <motion.div
+              layoutId="composer-shell"
+              className="composer-hero-shell"
+              transition={reducedMotion ? { duration: 0.14 } : OB_SPRING}
+            >
+              <Composer
+                variant="hero"
+                value={input}
+                onChange={setInput}
+                onSend={(q) => runQuery(q)}
+                onClearSession={handleNewChat}
+                busy={busy}
+                mode={mode}
+                domain={domain}
+                onDomain={setDomain}
+              />
+            </motion.div>
+          </motion.div>
+
+          <motion.div className="hero-proof" variants={heroItem} aria-label="平台能力">
+            <span><b className="num">7</b> 大金融业务域</span>
+            <span><b>只读 SQL</b> · 全链路血缘审计</span>
+            <span><b className="num">0</b> Token 热门 FAQ 秒答</span>
           </motion.div>
 
           <div className="inspire-grid">
             {DEMO_SCENARIOS.map((item, idx) => {
               const spark = INSPIRE_SPARKS[idx % INSPIRE_SPARKS.length];
-              const isGold = idx === 0;
+              // 强调色收敛：欢迎卡统一冰川蓝主光，金色仅保留给「已验证 / 选中」语义
+              const isGold = false;
               const onTiltMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
                 if (reducedMotion || e.pointerType === 'touch') return;
                 const el = e.currentTarget;
@@ -963,8 +1009,8 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     </div>
                     <strong className="inspire-q inspire-z-high">{item.question}</strong>
                     <div className="inspire-preview-row inspire-z-mid">
-                      <Sparkline values={spark.values} tone={spark.tone} width={96} height={24} area animate />
-                      <span className="inspire-report-tag">3D 投研卡片</span>
+                      <Sparkline values={spark.values} tone={spark.tone} width={180} height={38} area animate />
+                      <span className="inspire-report-tag">语义直连 · 秒级审计</span>
                     </div>
                     <div className="inspire-foot inspire-z-low">
                       <span>{mode === 'live' && domain === 'live' ? '直连生产库 · 实时计算' : item.meta}</span>
@@ -1018,6 +1064,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     stage={turn.stage}
                     stageText={turn.stageText}
                     startedAt={turn.startedAt}
+                    pipelineSteps={turn.pipelineSteps}
                   />
                 )}
 
@@ -1028,6 +1075,9 @@ export function Workspace({ account, mode, onLogout }: Props) {
                       <strong>意图澄清引导 · 请补充金融指标或业务口径</strong>
                     </div>
                     <p>{turn.error}</p>
+                    {turn.pipelineSteps && turn.pipelineSteps.length > 0 && (
+                      <PipelineTrace steps={turn.pipelineSteps} variant="inline" />
+                    )}
                     <div className="followup-list">
                       {(turn.suggestions && turn.suggestions.length > 0
                         ? turn.suggestions
@@ -1053,6 +1103,9 @@ export function Workspace({ account, mode, onLogout }: Props) {
                       <strong>当前为只读试用权限</strong>
                     </div>
                     <p>{turn.error}</p>
+                    {turn.pipelineSteps && turn.pipelineSteps.length > 0 && (
+                      <PipelineTrace steps={turn.pipelineSteps} variant="inline" />
+                    )}
                     <div className="trial-actions">
                       <button
                         type="button"
@@ -1081,6 +1134,9 @@ export function Workspace({ account, mode, onLogout }: Props) {
                     <div className="error-body">
                       <strong>分析未能完成</strong>
                       <p>{turn.error}</p>
+                      {turn.pipelineSteps && turn.pipelineSteps.length > 0 && (
+                        <PipelineTrace steps={turn.pipelineSteps} variant="inline" />
+                      )}
                     </div>
                     {turn.retryable && (
                       <button type="button" className="retry-btn" onClick={() => runQuery(turn.question)}>
@@ -1131,8 +1187,8 @@ export function Workspace({ account, mode, onLogout }: Props) {
       animate={{ opacity: 1 }}
       transition={{ duration: 0.45, ease: OB_EASE }}
     >
-      {/* Living Obsidian Environmental Layers */}
-      <div className="ob-matrix" aria-hidden="true" />
+      {/* VisionOS Full-Viewport Volumetric Breathing Aura & Micro-Grain */}
+      <AmbientAura state={auraState} />
       <div className="ob-grain" aria-hidden="true" />
 
       {/* Global Command Palette (Ctrl/Cmd + K) */}
@@ -1199,7 +1255,7 @@ export function Workspace({ account, mode, onLogout }: Props) {
           activeId={activeSession.id}
           onSelectSession={(id) => {
             setActiveId(id);
-            if (window.innerWidth < 1024) setSidebarOpen(false);
+            if (window.innerWidth < 768) setSidebarOpen(false);
           }}
           onDeleteSession={handleDeleteSession}
           onNewChat={handleNewChat}
@@ -1219,8 +1275,6 @@ export function Workspace({ account, mode, onLogout }: Props) {
       </motion.div>
 
       <div className="ws-main">
-        <AmbientAura state={auraState} />
-
         <motion.header
           className="ws-topbar"
           initial={reducedMotion ? false : { opacity: 0, y: -8 }}
@@ -1297,13 +1351,24 @@ export function Workspace({ account, mode, onLogout }: Props) {
 
         <LayoutGroup id="ws-composer-group">
           <motion.div
-            className={`ws-scroll ${isWelcome ? 'is-welcome' : ''}`}
+            className={`ws-scroll ${isWelcome ? 'is-welcome' : ''} ${tab === 'chat' && !isWelcome ? 'has-dock' : ''}`}
             ref={scrollRef}
             initial={reducedMotion ? false : { opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0, transitionEnd: { transform: 'none' } }}
             transition={{ duration: reducedMotion ? 0 : 0.48, delay: reducedMotion ? 0 : 0.24, ease: OB_EASE }}
           >
-            <ErrorBoundary scope={tabTitle(tab, activeSession.title)} resetKey={tab} onReset={() => setTab('chat')}>{renderMainContent()}</ErrorBoundary>
+            <ErrorBoundary scope={tabTitle(tab, activeSession.title)} resetKey={tab} onReset={() => setTab('chat')}>
+              {/* 视图切换：按 tab 重挂载，交叉淡入 + 轻微景深缩放（仅 opacity / transform） */}
+              <motion.div
+                key={tab}
+                className="ws-view-stage"
+                initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.988 }}
+                animate={{ opacity: 1, y: 0, scale: 1, transitionEnd: { transform: 'none' } }}
+                transition={{ duration: 0.42, ease: OB_EASE }}
+              >
+                {renderMainContent()}
+              </motion.div>
+            </ErrorBoundary>
           </motion.div>
 
           {tab === 'chat' && !isWelcome && (

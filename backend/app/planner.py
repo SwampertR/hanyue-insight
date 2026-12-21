@@ -269,8 +269,13 @@ FAQ_METRICS = {question: metric for metric, questions in FAQ_QUESTIONS.items() f
 
 
 def faq_plan(question):
-    normalized = re.sub(r'\s+', '', question).rstrip('？?。！!')
+    normalized = re.sub(r'\s+', '', question).rstrip('？?。！!；;')
+    normalized = re.sub(r'^(?:请问|那么|那)+', '', normalized)
+    normalized = re.sub(r'(?:分别|各自)(?=(?:是多少|多少|$))', '', normalized)
+    normalized = re.sub(r'[呢呀啊吧嘛]+$', '', normalized)
     metric = FAQ_METRICS.get(normalized)
+    if not metric and normalized.endswith('多少') and not normalized.endswith('是多少'):
+        metric = FAQ_METRICS.get(normalized[:-2] + '是多少')
     return Plan(metric=metric, parser='faq') if metric else None
 
 
@@ -467,13 +472,13 @@ def rules(q, today, *, context_metric: str | None = None, branches: dict | None 
     else:
         scored.sort(reverse=True)
         code = scored[0][1]
-        # Reject two independent measures, but allow aliases nested inside a longer name.
+        # Soft-escalate independent multi-metric clauses so multi-intent splitter / LLM can decompose them.
         winning = METRICS[code]
         residual = q
         for a in sorted(_metric_terms(winning), key=len, reverse=True):
             residual = re.sub(re.escape(a), '', residual, flags=re.I)
         if any(any(a.lower() in residual.lower() for a in _metric_terms(METRICS[c])) for _, c in scored[1:]):
-            raise Clarification('一次请查询一个指标，多个指标请分别提问。', metric_code=code, suggestions=suggest_rewrites(q, code, branches), hard=True)
+            raise Clarification('检测到单句包含多个金融指标，正在拆解或请分别提问。', metric_code=code, suggestions=suggest_rewrites(q, code, branches), hard=False)
 
     winning = METRICS[code]
     start, end = date_range(q, today)
@@ -592,6 +597,280 @@ def llm_plan(question, today, *, context_metric: str | None = None, branches: di
             obj.pop('start', None)
             obj.pop('end', None)
         return validate_plan(Plan.model_validate(obj), today, branches=branches)
+    except Clarification:
+        raise
+    except httpx.TimeoutException:
+        raise ModelUnavailable('模型响应超时，可以重试或尝试用更标准的指标词提问。') from None
+    except Exception:
+        raise ModelUnavailable('模型暂时无法生成查询计划，请稍后重试。') from None
+
+
+_CLAUSE_CONNECTOR_RE = re.compile(
+    r'(?:[？?；;。！!\n]+|(?:[，,]\s*)?(?:以及|同时|另外|顺便问下|顺便看看|顺便查下|还有|再看看|再查下|再问下)\s*)'
+)
+_INTERROGATIVE_CUE_RE = re.compile(
+    r'多少|是几|几笔|几家|几个|排名|排行|趋势|变化|怎么算|如何计算|口径|准吗|分布|对比|怎么样|如何|呢$'
+)
+_TIME_OR_SCOPE_CUE_RE = re.compile(
+    r'当前|目前|现在|今天|今日|昨天|昨日|本月|这个月|上月|上个月|上上个月|下个月|今年|去年|本季度|最近|近\d|\d{4}年|\d{1,2}月份?|分行|支行|个人|企业|手机银行|网上银行'
+)
+_PURE_MONTH_FOLLOWUP_RE = re.compile(
+    r'^(?:那|那么)?(上上个月|上上月|上个月|上月|下个月|下月|\d{4}年\d{1,2}月份?|\d{4}-\d{2}|\d{1,2}月份?)(?:的)?(?:是多少|是几|多少|怎么样|如何|呢)?$'
+)
+
+
+def _clean_subclause(text: str) -> str:
+    s = text.strip().strip('？?；;。！!，,、 ')
+    s = re.sub(r'^(?:请问一下|请问|那么|那|以及|同时|另外|还有|顺便问下|顺便看看|再看看|再查下)\s*', '', s)
+    s = re.sub(r'(?:分别|各自)\s*(?=(?:是多少|是几|多少|怎么样|如何|呢|$))', '', s)
+    return s.strip('？?；;。！!，,、 ')
+
+
+def _non_overlapping_metric_spans(q: str) -> list[tuple[int, int, str, str]]:
+    """Return non-overlapping (start, end, matched_term, metric_code) in text order."""
+    candidates: list[tuple[int, int, int, str, str]] = []
+    ql = q.lower()
+    for m in METRICS.values():
+        for term in _metric_terms(m):
+            tl = term.lower()
+            if not tl:
+                continue
+            pos = ql.find(tl)
+            while pos != -1:
+                candidates.append((len(term), -pos, pos, term, m.code))
+                pos = ql.find(tl, pos + 1)
+    # Longest match first, earliest position tie-breaker
+    candidates.sort(reverse=True)
+    occupied = [False] * len(q)
+    chosen: list[tuple[int, int, str, str]] = []
+    seen_codes: set[str] = set()
+    for _length, _neg_pos, start, term, code in candidates:
+        end = start + len(term)
+        if any(occupied[start:end]):
+            continue
+        for i in range(start, end):
+            occupied[i] = True
+        if code not in seen_codes:
+            seen_codes.add(code)
+            chosen.append((start, end, term, code))
+    chosen.sort(key=lambda x: x[0])
+    return chosen
+
+
+def _should_split_comma_pair(left: str, right: str, branches: dict | None) -> bool:
+    l_clean, r_clean = _clean_subclause(left), _clean_subclause(right)
+    if len(l_clean) < 3 or len(r_clean) < 3:
+        return False
+    # Never split pure date range prefix like "2026年8月到9月，按天看理财规模"
+    l_metric = detect_metric(l_clean)
+    r_metric = detect_metric(r_clean)
+    l_ask = bool(_INTERROGATIVE_CUE_RE.search(l_clean) or EXPLAIN_RE.search(l_clean))
+    r_ask = bool(_INTERROGATIVE_CUE_RE.search(r_clean) or EXPLAIN_RE.search(r_clean))
+    if l_ask and r_ask:
+        return True
+    if l_metric and r_metric and (l_metric != r_metric or (_TIME_OR_SCOPE_CUE_RE.search(l_clean) and _TIME_OR_SCOPE_CUE_RE.search(r_clean))):
+        return True
+    if l_metric and not r_metric and r_ask and _TIME_OR_SCOPE_CUE_RE.search(r_clean):
+        return True
+    top_branches = (branches or {}).get('branches') or DEFAULT_TOP_BRANCHES
+    l_br = [b for b in top_branches if b in l_clean]
+    r_br = [b for b in top_branches if b in r_clean]
+    if l_br and r_br and set(l_br) != set(r_br) and (l_metric or r_metric):
+        return True
+    return False
+
+
+def _expand_parallel_branches(clause: str, branches: dict | None) -> list[str]:
+    if any(x in clause for x in ('各分行', '各个分行', '哪个分行', '按分行', '分行排名', '不同分行')):
+        return [clause]
+    top_branches = (branches or {}).get('branches') or DEFAULT_TOP_BRANCHES
+    # Find non-overlapping branch mentions in order
+    hits: list[tuple[int, int, str]] = []
+    for b in sorted(top_branches, key=len, reverse=True):
+        pos = clause.find(b)
+        while pos != -1:
+            end = pos + len(b)
+            if not any(not (end <= s or pos >= e) for s, e, _ in hits):
+                hits.append((pos, end, b))
+            pos = clause.find(b, pos + 1)
+    hits.sort(key=lambda x: x[0])
+    # Deduplicate while keeping order
+    uniq_hits: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    for h in hits:
+        if h[2] not in seen:
+            seen.add(h[2])
+            uniq_hits.append(h)
+    if not (2 <= len(uniq_hits) <= 4):
+        return [clause]
+    # Check if branches form a contiguous conjunction span like "北京分行和上海分行" / "北京分行、上海分行"
+    span_start, span_end = uniq_hits[0][0], uniq_hits[-1][1]
+    between_ok = all(
+        re.fullmatch(r'[、，,和与及跟以及\s]*', clause[uniq_hits[i][1]:uniq_hits[i + 1][0]]) is not None
+        for i in range(len(uniq_hits) - 1)
+    )
+    if not between_ok:
+        return [clause]
+    prefix, suffix = clause[:span_start], clause[span_end:]
+    if not suffix.strip():
+        return [clause]
+    return [_clean_subclause(f'{prefix}{b}{suffix}') for _, _, b in uniq_hits]
+
+
+def _expand_parallel_metrics(clause: str) -> list[str]:
+    spans = _non_overlapping_metric_spans(clause)
+    if not (2 <= len(spans) <= 4):
+        return [clause]
+    between_ok = all(
+        re.fullmatch(r'[、，,和与及跟以及的\s]*', clause[spans[i][1]:spans[i + 1][0]]) is not None
+        for i in range(len(spans) - 1)
+    )
+    if not between_ok:
+        return [clause]
+    prefix, suffix = clause[:spans[0][0]], clause[spans[-1][1]:]
+    if not suffix.strip():
+        suffix = '是多少'
+    return [_clean_subclause(f'{prefix}{term}{suffix}') for _, _, term, _ in spans]
+
+
+def split_subquestions(question: str, *, context_metric: str | None = None, branches: dict | None = None) -> list[tuple[str, str | None]]:
+    """Decompose a compound natural-language prompt into [(sub_question, inherited_metric_code), ...].
+
+    Returns a 1-element list for normal single-intent questions so existing behavior is 100% preserved.
+    """
+    raw = (question or '').strip()
+    if not raw:
+        return []
+
+    # Preserve single-intent month-over-month compare queries like "本月和上月放款金额对比"
+    if (
+        not re.search(r'[？?；;。\n]', raw[:-1])
+        and ('本月' in raw or '这个月' in raw)
+        and ('上月' in raw or '上个月' in raw)
+        and any(w in raw for w in ('对比', '比较', '环比'))
+    ):
+        return [(raw, context_metric)]
+
+    # Step 1: Split on strong sentence / conjunction boundaries
+    coarse = [c for c in _CLAUSE_CONNECTOR_RE.split(raw) if _clean_subclause(c)]
+
+    # Step 2: Conditionally split comma-separated independent intents
+    comma_expanded: list[str] = []
+    for chunk in coarse:
+        parts = re.split(r'[，,]', chunk)
+        if len(parts) <= 1:
+            comma_expanded.append(chunk)
+            continue
+        acc = parts[0]
+        for nxt in parts[1:]:
+            if _should_split_comma_pair(acc, nxt, branches):
+                comma_expanded.append(acc)
+                acc = nxt
+            else:
+                acc = acc + '，' + nxt
+        comma_expanded.append(acc)
+
+    # Step 3: Expand parallel branches & parallel metrics inside each clause
+    fine: list[str] = []
+    for chunk in comma_expanded:
+        cleaned = _clean_subclause(chunk)
+        if not cleaned:
+            continue
+        for b_clause in _expand_parallel_branches(cleaned, branches):
+            for m_clause in _expand_parallel_metrics(b_clause):
+                if m_clause:
+                    fine.append(m_clause)
+
+    if len(fine) <= 1:
+        return [(raw, context_metric)]
+
+    # Step 4: Forward/backward metric inheritance across clauses
+    detected: list[str | None] = [detect_metric(c) for c in fine]
+    first_known = next((m for m in detected if m), context_metric)
+    out: list[tuple[str, str | None]] = []
+    carry = first_known
+    for clause, det in zip(fine, detected):
+        if det:
+            carry = det
+            out.append((clause, det))
+        else:
+            eff_clause = clause
+            if carry and carry in METRICS:
+                m_meta = METRICS[carry]
+                pm = _PURE_MONTH_FOLLOWUP_RE.match(re.sub(r'\s+', '', clause))
+                if pm:
+                    eff_clause = f'{pm.group(1)}的{m_meta.name}'
+                elif not EXPLAIN_RE.search(clause) and not re.search(r'是多少|多少|排名|趋势|分布', clause):
+                    base_c = re.sub(r'[呢呀啊吧嘛]+$', '', clause).rstrip('的 ')
+                    eff_clause = f'{base_c}{m_meta.name}是多少'
+            out.append((eff_clause, carry))
+    return out
+
+
+def llm_multi_plan(question: str, today: date, *, context_metric: str | None = None, branches: dict | None = None) -> list[tuple[str, Plan]]:
+    """Fallback LLM decomposition when a single sentence contains multiple intents or complex phrasing."""
+    url = os.getenv('LLM_BASE_URL', '').rstrip('/')
+    key = os.getenv('LLM_API_KEY', '')
+    model = os.getenv('LLM_MODEL', '')
+    if not all((url, key, model)):
+        raise Clarification('模型服务暂未配置。你可以先查询首页的常用问题或使用标准指标提问。', suggestions=suggest_rewrites(question, context_metric, branches))
+    metrics = [
+        {k: v for k, v in entry.items() if k in ('code', 'name', 'aliases', 'snapshot', 'dimensions')}
+        for entry in public_catalog()
+    ]
+    top_branches = (branches or {}).get('branches') or DEFAULT_TOP_BRANCHES
+    system = (
+        '你是金融问数多意图计划解析器。只输出 JSON。无法支持时输出 {"clarification":"原因"}。'
+        '若用户包含多个子问题或多个指标/多范围，请拆分为最多 4 个独立子计划输出：'
+        '{"plans":[{"sub_question":"子问题简述","plan":<Plan JSON>}, ...]}；'
+        '若只有一个问题，也可直接输出单个 Plan JSON。'
+        '每个子 Plan 一次只含一个指标和一个维度，保持用户所有条件，不可忽略未知筛选。今天为 '
+        + str(today)
+        + '。单个 Plan JSON schema：'
+        + json.dumps(Plan.model_json_schema(), ensure_ascii=False)
+        + '。库内合法一级分行（筛选分行时请用 filters.branch_rollup）：'
+        + json.dumps(top_branches, ensure_ascii=False)
+        + '。指标与合法维度：'
+        + json.dumps(metrics, ensure_ascii=False, separators=(',', ':'))
+        + '。没有明确的时间要求时省略 start 和 end。当前存量指标(snapshot=true)不填日期。'
+    )
+    if context_metric and context_metric in METRICS:
+        system += f' 上一轮对话查询的指标为 {context_metric}（{METRICS[context_metric].name}），若子问题省略指标名请沿用该指标。'
+    try:
+        response = httpx.post(
+            url + '/chat/completions',
+            headers={'Authorization': 'Bearer ' + key},
+            json={
+                'model': model,
+                'temperature': 0,
+                'messages': [
+                    {'role': 'system', 'content': system},
+                    {'role': 'user', 'content': question},
+                ],
+            },
+            timeout=httpx.Timeout(24, connect=5),
+            trust_env=False,
+        )
+        response.raise_for_status()
+        raw = response.json()['choices'][0]['message']['content'].strip()
+        raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw)
+        obj = json.loads(raw)
+        if 'clarification' in obj:
+            raise Clarification(str(obj['clarification']), suggestions=suggest_rewrites(question, context_metric, branches))
+        raw_items = obj.get('plans') if isinstance(obj.get('plans'), list) else [{'sub_question': question, 'plan': obj}]
+        results: list[tuple[str, Plan]] = []
+        for item in raw_items[:4]:
+            sub_q = str(item.get('sub_question') or question)
+            p_obj = dict(item.get('plan') if isinstance(item.get('plan'), dict) else item)
+            p_obj.pop('sub_question', None)
+            p_obj['parser'] = 'llm'
+            if not re.search(r'\d{4}|月份|[年月周季天日]|期间|截至|至今|昨天|先前|最近|过去', sub_q + ' ' + question):
+                p_obj.pop('start', None)
+                p_obj.pop('end', None)
+            results.append((sub_q, validate_plan(Plan.model_validate(p_obj), today, branches=branches)))
+        if not results:
+            raise Clarification('未解析出有效查询计划，请补充具体金融指标。', suggestions=suggest_rewrites(question, context_metric, branches))
+        return results
     except Clarification:
         raise
     except httpx.TimeoutException:

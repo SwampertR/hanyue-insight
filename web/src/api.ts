@@ -35,6 +35,7 @@ import type {
   SqlPresetItem,
   SqlExecResult,
   MaskRuleType,
+  PipelineStep,
   SecurityDashboardData,
 } from './types';
 
@@ -42,20 +43,22 @@ export class ApiError extends Error {
   status: number;
   kind?: ErrorKind;
   suggestions?: string[];
-  constructor(message: string, status = 0, kind?: ErrorKind, suggestions?: string[]) {
+  pipelineSteps?: PipelineStep[];
+  constructor(message: string, status = 0, kind?: ErrorKind, suggestions?: string[], pipelineSteps?: PipelineStep[]) {
     super(message);
     this.status = status;
     this.kind = kind;
     this.suggestions = suggestions;
+    this.pipelineSteps = pipelineSteps;
   }
 }
 
-function detailOf(body: unknown): { message?: string; kind?: ErrorKind; suggestions?: string[] } {
+function detailOf(body: unknown): { message?: string; kind?: ErrorKind; suggestions?: string[]; pipelineSteps?: PipelineStep[] } {
   if (!body || typeof body !== 'object') return {};
   const detail = (body as { detail?: unknown }).detail;
   if (typeof detail === 'string') return { message: detail };
   if (detail && typeof detail === 'object') {
-    const obj = detail as { message?: unknown; type?: unknown; suggestions?: unknown };
+    const obj = detail as { message?: unknown; type?: unknown; suggestions?: unknown; pipeline_steps?: unknown };
     const kind =
       obj.type === 'clarification' || obj.type === 'trial_restricted' || obj.type === 'llm_restricted'
         ? (obj.type as ErrorKind)
@@ -64,6 +67,7 @@ function detailOf(body: unknown): { message?: string; kind?: ErrorKind; suggesti
       message: typeof obj.message === 'string' ? obj.message : undefined,
       kind,
       suggestions: Array.isArray(obj.suggestions) ? obj.suggestions.map(String) : undefined,
+      pipelineSteps: Array.isArray(obj.pipeline_steps) ? (obj.pipeline_steps as PipelineStep[]) : undefined,
     };
   }
   return {};
@@ -324,11 +328,28 @@ export const api = {
     request<{ ok: boolean; message: string }>(`/api/kb/units/${unitId}`, json(body, 'PUT')),
 };
 
+export interface LiveSubResult {
+  index: number;
+  question: string;
+  metric: { code: string; name: string; unit: string };
+  parser: string;
+  data_source: string;
+  short_label: string;
+  scope_detail: string;
+  is_scalar: boolean;
+  value: string | number | null;
+  formatted_value: string;
+  hint?: string;
+  summary?: string;
+}
+
 /** Raw result object returned by the FastAPI backend. */
 export interface LiveResult {
   trace_id: string;
   question?: string;
-  plan: { parser?: string; start?: string | null; end?: string | null; currency?: string; mode?: string; dimension?: string | null };
+  multi_intent?: boolean;
+  sub_results?: LiveSubResult[];
+  plan: { parser?: string; start?: string | null; end?: string | null; currency?: string; mode?: string; dimension?: string | null; sub_count?: number };
   metric: { code: string; name: string; unit: string };
   summary: string;
   rows: Record<string, string | number | null>[];
@@ -345,14 +366,21 @@ export interface LiveResult {
   elapsed_ms: number;
   parsing_ms?: number;
   total_ms?: number;
+  pipeline_steps?: PipelineStep[];
   data_source: string;
   chart: 'line' | 'bar' | 'number';
+}
+
+export interface AskStreamProgressMeta {
+  steps?: PipelineStep[];
+  activeStep?: string | null;
+  elapsedMs?: number;
 }
 
 /** Streams /api/ask/stream (SSE over POST) and resolves with the final result. */
 export async function askStream(
   question: string,
-  onProgress: (stage: string, message: string) => void,
+  onProgress: (stage: string, message: string, meta?: AskStreamProgressMeta) => void,
   signal?: AbortSignal,
   context?: { metric?: string; question?: string },
 ): Promise<LiveResult> {
@@ -376,8 +404,8 @@ export async function askStream(
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const { message, kind, suggestions } = detailOf(body);
-    throw new ApiError(message || '无法开始查询。', response.status, kind, suggestions);
+    const { message, kind, suggestions, pipelineSteps } = detailOf(body);
+    throw new ApiError(message || '无法开始查询。', response.status, kind, suggestions, pipelineSteps);
   }
   if (!response.body) throw new ApiError('浏览器不支持流式响应。');
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -402,7 +430,13 @@ export async function askStream(
         } catch {
           continue;
         }
-        if (type === 'progress') onProgress(String(data.stage ?? ''), String(data.message ?? ''));
+        if (type === 'progress') {
+          onProgress(String(data.stage ?? ''), String(data.message ?? ''), {
+            steps: Array.isArray(data.steps) ? (data.steps as PipelineStep[]) : undefined,
+            activeStep: typeof data.active_step === 'string' ? data.active_step : null,
+            elapsedMs: typeof data.elapsed_ms === 'number' ? data.elapsed_ms : undefined,
+          });
+        }
         if (type === 'failure') {
           const kind: ErrorKind =
             data.kind === 'clarification' || data.kind === 'trial_restricted' || data.kind === 'llm_restricted'
@@ -413,6 +447,7 @@ export async function askStream(
             data.retry ? 503 : kind === 'trial_restricted' || kind === 'llm_restricted' ? 403 : 422,
             kind,
             Array.isArray(data.suggestions) ? data.suggestions.map(String) : undefined,
+            Array.isArray(data.pipeline_steps) ? (data.pipeline_steps as PipelineStep[]) : undefined,
           );
         }
         if (type === 'final') return data as unknown as LiveResult;
@@ -445,6 +480,7 @@ export interface KbQueryStreamResult {
   rejected?: boolean;
   reject_reason?: string;
   top_score?: number | null;
+  durations?: Record<string, number>;
 }
 
 export async function kbQueryStream(
@@ -540,6 +576,7 @@ export async function kbQueryStream(
             status: String(data.status || 'processing'),
             done_list: Array.isArray(data.done_list) ? (data.done_list as string[]) : [],
             running_list: Array.isArray(data.running_list) ? (data.running_list as string[]) : [],
+            durations: data.durations && typeof data.durations === 'object' ? (data.durations as Record<string, number>) : undefined,
           });
         } else if (type === 'delta') {
           const chunk = String(data.delta ?? data.content ?? '');
@@ -561,6 +598,7 @@ export async function kbQueryStream(
             rejected: Boolean(data.rejected),
             reject_reason: data.reject_reason ? String(data.reject_reason) : undefined,
             top_score: typeof data.top_score === 'number' ? data.top_score : null,
+            durations: data.durations && typeof data.durations === 'object' ? (data.durations as Record<string, number>) : undefined,
           };
         } else if (type === 'error') {
           throw new ApiError(String(data.error || data.content || '知识库查询失败'));

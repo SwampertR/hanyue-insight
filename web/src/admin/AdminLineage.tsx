@@ -75,30 +75,30 @@ export function AdminLineage({ theme, onToast }: Props) {
     });
   }, [data, showFk, showMetric, showRbac]);
 
+  // 3D 血缘星图始终在深空观测舱中渲染，亮色模式下也保持深邃对比度与发光质感
   const nodes3D = useMemo<Graph3DNode[]>(() => {
     if (!data || !Array.isArray(data.nodes)) return [];
-    const palette = theme === 'dark' ? CAT_COLORS_DARK : CAT_COLORS_LIGHT;
     return data.nodes.map((n) => ({
       id: n.id,
       name: n.name,
       category: n.category,
       size: n.symbolSize,
-      color: palette[n.category] ?? '#38BDF8',
+      color: CAT_COLORS_DARK[n.category] ?? '#38BDF8',
       subtitle: n.meta?.display_name
         ? `${n.meta.display_name} · ${n.meta.domain ?? n.meta.type ?? ''}`
         : String(n.meta?.type ?? ''),
     }));
-  }, [data, theme]);
+  }, [data]);
 
   const links3D = useMemo<Graph3DLink[]>(() => {
-    const tokens = chartTokens(theme);
+    const tokens = chartTokens('dark');
     return filteredLinks.map((l) => ({
       source: l.source,
       target: l.target,
       label: l.label,
       color: l.kind === 'fk' ? tokens.sky : l.kind === 'metric' ? tokens.gold : tokens.neg,
     }));
-  }, [filteredLinks, theme]);
+  }, [filteredLinks]);
 
   const hasData = Boolean(data);
   const is2D = layout !== '3d';
@@ -379,7 +379,7 @@ export function AdminLineage({ theme, onToast }: Props) {
             </div>
           </div>
 
-          <div className="adm-lineage-stage">
+          <div className={`adm-lineage-stage ${layout === '3d' ? 'is-3d' : ''}`}>
             <svg className="adm-lineage-streams" viewBox="0 0 800 500" preserveAspectRatio="none" aria-hidden="true">
               <path d="M 40 420 Q 260 220 460 260 T 760 80" className="lineage-flow-path p1" />
               <path d="M 80 120 Q 340 280 520 180 T 740 390" className="lineage-flow-path p2" />
@@ -391,7 +391,7 @@ export function AdminLineage({ theme, onToast }: Props) {
                   links={links3D}
                   selectedId={selected?.id ?? null}
                   searchQuery={search}
-                  theme={theme}
+                  theme="dark"
                   onSelectNode={(id) => {
                     const hit = data.nodes.find((n) => n.id === id) ?? null;
                     if (hit) setSelected(hit);

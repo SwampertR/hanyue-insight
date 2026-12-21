@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Trace } from '../types';
 import { highlightSql } from '../lib/sql';
 import { OB_EASE } from '../ui/motion';
+import { PipelineTrace } from './PipelineTrace';
 
 interface Props {
   trace: Trace;
@@ -51,6 +52,10 @@ export function TraceBar({ trace }: Props) {
           <ChevronDown size={15} className="trace-chevron" />
         </span>
       </button>
+
+      {trace.steps && trace.steps.length > 0 && (
+        <PipelineTrace steps={trace.steps} totalMs={trace.elapsedMs} variant="compact" />
+      )}
 
       <AnimatePresence initial={false}>
         {open && (

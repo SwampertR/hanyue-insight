@@ -46,7 +46,7 @@ export function createRenderer(container: HTMLElement, opts?: { alpha?: boolean;
 }
 
 /** 生成柔和发光光晕 Sprite 纹理，用于 3D 粒子、轨道星点与星图节点外光环。 */
-export function createGlowTexture(innerHex: string, outerHex = 'rgba(0,0,0,0)'): THREE.CanvasTexture {
+export function createGlowTexture(innerHex: string, outerHex?: string, centerWhite = true): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -54,10 +54,12 @@ export function createGlowTexture(innerHex: string, outerHex = 'rgba(0,0,0,0)'):
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.22, innerHex);
-    grad.addColorStop(0.55, innerHex + '44');
-    grad.addColorStop(1, outerHex);
+    const isHex6 = innerHex.startsWith('#') && innerHex.length === 7;
+    const safeOuter = outerHex ?? (isHex6 ? `${innerHex}00` : 'rgba(0,0,0,0)');
+    grad.addColorStop(0, centerWhite ? '#ffffff' : innerHex);
+    grad.addColorStop(0.24, innerHex);
+    grad.addColorStop(0.58, isHex6 ? `${innerHex}44` : innerHex);
+    grad.addColorStop(1, safeOuter);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }

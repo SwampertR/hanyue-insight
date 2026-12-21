@@ -13,7 +13,7 @@ import {
 import { useRef, useState } from 'react';
 import type { Answer, Followup, Kpi, ThemeName } from '../types';
 import { CountUp } from '../ui/CountUp';
-import { OB_EASE } from '../ui/motion';
+import { OB_EASE, useReducedMotionSafe } from '../ui/motion';
 import { Sparkline } from '../ui/Sparkline';
 import { SpotlightSurface, useSpotlight } from '../ui/SpotlightSurface';
 import { DataPanel } from './DataPanel';
@@ -31,6 +31,22 @@ interface Props {
 }
 
 const NEG_TAGS = ['口径偏差', 'SQL 有误', '图表不清', '响应偏慢', '数据缺失'];
+
+/** 结果卡分镜：标题 → KPI 依次点亮 → 图表舞台 → 洞察逐行（仅 opacity / transform） */
+const SCENE = {
+  card: {
+    hidden: { opacity: 0, y: 18 },
+    show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: OB_EASE, staggerChildren: 0.11, delayChildren: 0.08 } },
+  },
+  block: { hidden: { opacity: 0, y: 14 }, show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: OB_EASE } } },
+  grid: { hidden: {}, show: { transition: { staggerChildren: 0.07 } } },
+  kpi: {
+    hidden: { opacity: 0, y: 16, scale: 0.96 },
+    show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.55, ease: OB_EASE } },
+  },
+  list: { hidden: {}, show: { transition: { staggerChildren: 0.09, delayChildren: 0.1 } } },
+  line: { hidden: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0, transition: { duration: 0.42, ease: OB_EASE } } },
+};
 
 function KpiCard({ kpi, isPrimary }: { kpi: Kpi; isPrimary: boolean }) {
   const tone = kpi.delta ? (kpi.delta.good ? 'pos' : 'neg') : '';
@@ -64,19 +80,23 @@ function KpiCard({ kpi, isPrimary }: { kpi: Kpi; isPrimary: boolean }) {
           </strong>
           {kpi.unit && <span className="kpi-unit">{kpi.unit}</span>}
         </div>
-        {kpi.trend && (
-          <Sparkline
-            values={kpi.trend}
-            good={kpi.delta ? kpi.delta.good : true}
-            tone={sparkTone}
-            width={60}
-            height={26}
-            area
-            animate
-          />
-        )}
       </div>
-      {kpi.hint && <span className="kpi-hint">{kpi.hint}</span>}
+      {(kpi.hint || kpi.trend) && (
+        <div className="kpi-foot-row">
+          {kpi.hint ? <span className="kpi-hint">{kpi.hint}</span> : <span />}
+          {kpi.trend && (
+            <Sparkline
+              values={kpi.trend}
+              good={kpi.delta ? kpi.delta.good : true}
+              tone={sparkTone}
+              width={56}
+              height={20}
+              area
+              animate
+            />
+          )}
+        </div>
+      )}
     </SpotlightSurface>
   );
 }
@@ -104,6 +124,7 @@ function RichLine({ text }: { text: string }) {
 export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowup, onFeedback }: Props) {
   const cardRef = useRef<HTMLElement>(null);
   useSpotlight(cardRef);
+  const reducedMotion = useReducedMotionSafe();
 
   const [showNegForm, setShowNegForm] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -143,14 +164,14 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
     <motion.article
       ref={cardRef}
       className="answer-card ob-surface ob-answer-card"
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: OB_EASE }}
+      variants={SCENE.card}
+      initial={reducedMotion ? false : 'hidden'}
+      animate="show"
     >
       <TraceBar trace={answer.trace} />
 
       <div className="answer-body">
-        <header className="answer-head">
+        <motion.header className="answer-head" variants={SCENE.block}>
           <div>
             <h3>{answer.title}</h3>
             <div className="answer-tags">
@@ -171,39 +192,43 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
             <Bookmark size={15} fill={starred ? 'currentColor' : 'none'} />
             <span>{starred ? '已收藏' : '收藏'}</span>
           </button>
-        </header>
+        </motion.header>
 
         {answer.kpis.length > 0 && (
-          <div className="kpi-grid">
+          <motion.div className="kpi-grid" variants={SCENE.grid}>
             {answer.kpis.map((kpi, idx) => (
-              <KpiCard key={kpi.label} kpi={kpi} isPrimary={idx === 0} />
+              <motion.div key={kpi.label} className="kpi-cell" variants={SCENE.kpi}>
+                <KpiCard kpi={kpi} isPrimary={idx === 0} />
+              </motion.div>
             ))}
-          </div>
+          </motion.div>
         )}
 
-        <DataPanel
-          title={answer.title}
-          chart={answer.chart}
-          table={answer.table}
-          theme={theme}
-          exportable={answer.exportable}
-          fileName={answer.fileName}
-        />
+        <motion.div className="answer-stage" variants={SCENE.block}>
+          <DataPanel
+            title={answer.title}
+            chart={answer.chart}
+            table={answer.table}
+            theme={theme}
+            exportable={answer.exportable}
+            fileName={answer.fileName}
+          />
+        </motion.div>
 
         {answer.insights.length > 0 && (
-          <section className="insight-box ob-insight-box">
+          <motion.section className="insight-box ob-insight-box" variants={SCENE.block}>
             <div className="insight-head">
               <Sparkles size={14} />
               <span>核心金融洞察结论</span>
             </div>
-            <ul>
+            <motion.ul variants={SCENE.list}>
               {answer.insights.map((line, i) => (
-                <li key={i}>
+                <motion.li key={i} variants={SCENE.line}>
                   <RichLine text={line} />
-                </li>
+                </motion.li>
               ))}
-            </ul>
-          </section>
+            </motion.ul>
+          </motion.section>
         )}
 
         {answer.warnings.length > 0 && (
@@ -218,7 +243,7 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
         )}
 
         {answer.followups.length > 0 && (
-          <footer className="followup-bar">
+          <motion.footer className="followup-bar" variants={SCENE.block}>
             <span className="followup-label">深度追问与多维下钻</span>
             <div className="followup-list">
               {answer.followups.map((item) => (
@@ -228,7 +253,7 @@ export function AnswerCard({ answer, theme, starred, feedback, onStar, onFollowu
                 </button>
               ))}
             </div>
-          </footer>
+          </motion.footer>
         )}
 
         {onFeedback && (

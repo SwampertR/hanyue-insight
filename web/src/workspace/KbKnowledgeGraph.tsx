@@ -106,6 +106,7 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
     });
   }, [data, showBelongs, showEntity, showConcept, showCooccur]);
 
+  // 3D 星图始终在深空观测舱中渲染（亮色模式下同样采用深色舞台，保证层次与发光质感）
   const nodes3D = useMemo<Graph3DNode[]>(() => {
     if (!data) return [];
     return data.nodes.map((n) => ({
@@ -113,13 +114,13 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
       name: n.name,
       category: n.category,
       size: n.symbolSize,
-      color: catColors[n.category] ?? '#38BDF8',
+      color: CAT_COLORS_DARK[n.category] ?? '#38BDF8',
       subtitle: `[${CAT_LABELS[n.category] ?? '节点'}] ${n.domain} · ${n.chunk_count} 切片`,
     }));
-  }, [catColors, data]);
+  }, [data]);
 
   const links3D = useMemo<Graph3DLink[]>(() => {
-    const tokens = chartTokens(isDark ? 'dark' : 'light');
+    const tokens = chartTokens('dark');
     return filteredLinks.map((l) => ({
       source: l.source,
       target: l.target,
@@ -133,7 +134,7 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
               ? tokens.pos
               : tokens.cyan,
     }));
-  }, [filteredLinks, isDark]);
+  }, [filteredLinks]);
 
   const hasNodes = Boolean(data && data.nodes.length > 0);
   const is2D = layout !== '3d';
@@ -305,7 +306,7 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
   return (
     <div className="kb-import-stack">
       <div className="adm-card kb-kg-card">
-        <div className="adm-card-head">
+        <div className="adm-card-head wrap">
           <div>
             <h3>
               多域知识图谱（Milvus 实时实体 + 跨文档概念关系网）
@@ -349,26 +350,34 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
           <div className="kb-kg-stat">
             <span>图谱总节点</span>
             <strong>{data ? <CountUp key={`kn-${data.stats.total_nodes}`} value={data.stats.total_nodes} /> : 0}</strong>
+            <em className="kb-kg-stat-sub">四层语义星图节点</em>
           </div>
           <div className="kb-kg-stat">
             <span>语义关系边</span>
             <strong>{data ? <CountUp key={`kl-${data.stats.total_links}`} value={data.stats.total_links} /> : 0}</strong>
+            <em className="kb-kg-stat-sub">归属 · 主体 · 共现</em>
           </div>
           <div className="kb-kg-stat">
             <span>抽取主体 (Entities)</span>
             <strong>{data ? <CountUp key={`ke-${data.stats.entities}`} value={data.stats.entities} /> : 0}</strong>
+            <em className="kb-kg-stat-sub">机构与金融标的</em>
           </div>
           <div className="kb-kg-stat">
             <span>跨文档共享概念</span>
-            <strong>
-              {data ? <CountUp key={`kc-${data.stats.cross_doc_concepts}`} value={data.stats.cross_doc_concepts} /> : 0} / {data?.stats.concepts ?? 0}
-            </strong>
+            <div className="kb-kg-stat-val">
+              <strong>
+                {data ? <CountUp key={`kc-${data.stats.cross_doc_concepts}`} value={data.stats.cross_doc_concepts} /> : 0}
+              </strong>
+              <small>/ {data?.stats.concepts ?? 0}</small>
+            </div>
+            <em className="kb-kg-stat-sub">多文档共现概念桥</em>
           </div>
           <div className="kb-kg-stat">
-            <span>扫描切片 / 元数据库</span>
-            <strong>
-              {data ? <CountUp key={`ks-${data.stats.chunks_scanned}`} value={data.stats.chunks_scanned} /> : 0} · {data?.stats.meta_db || 'MySQL'}
-            </strong>
+            <span>扫描向量切片</span>
+            <strong>{data ? <CountUp key={`ks-${data.stats.chunks_scanned}`} value={data.stats.chunks_scanned} /> : 0}</strong>
+            <em className="kb-kg-stat-sub" title={data?.stats.meta_db || 'MySQL'}>
+              台账：{data?.stats.meta_db || 'MySQL'}
+            </em>
           </div>
         </div>
 
@@ -406,7 +415,7 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
 
         {/* Main Graph Canvas + Right Detail Drawer */}
         <div className="kb-kg-body">
-          <div className="kb-kg-canvas-wrap">
+          <div className={`kb-kg-canvas-wrap ${layout === '3d' ? 'is-3d' : ''}`}>
             {loading ? (
               <div className="kb-kg-empty">正在实时聚合 Milvus 实体与跨文档概念图谱…</div>
             ) : !data || data.nodes.length === 0 ? (
@@ -418,7 +427,7 @@ export function KbKnowledgeGraph({ isAdmin, activeDomain = 'auto', domainLabel =
                   links={links3D}
                   selectedId={selected?.id ?? null}
                   searchQuery={search}
-                  theme={isDark ? 'dark' : 'light'}
+                  theme="dark"
                   onSelectNode={(id) => {
                     const hit = data.nodes.find((n) => n.id === id);
                     if (hit) setSelected(hit);

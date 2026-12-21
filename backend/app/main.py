@@ -26,9 +26,11 @@ from .planner import (
     business_today,
     detect_explanation_intent,
     faq_plan,
+    llm_multi_plan,
     llm_plan,
     month_shift,
     rules,
+    split_subquestions,
     suggest_rewrites,
     validate_plan,
 )
@@ -153,8 +155,10 @@ def build_explanation_result(metric_code: str, question: str, today: date, accou
     started = time.perf_counter()
     trace = str(uuid.uuid4())
     m = METRICS[metric_code]
+    t_val = time.perf_counter()
     plan = validate_plan(Plan(metric=metric_code, parser='explain'), today, branches=branches)
     compiled = compile_query(plan, settings.DATA_BACKEND, as_of=today)
+    validate_ms = round((time.perf_counter() - t_val) * 1000, 1)
     sql_items = compiled if isinstance(compiled, list) else [compiled]
     tables = _extract_tables_from_sql(' '.join(s for s, _ in sql_items))
 
@@ -162,6 +166,7 @@ def build_explanation_result(metric_code: str, question: str, today: date, accou
     estimated = False
     capped_contracts = 0
     can_exec = account is None or account.get('role') == 'admin' or metric_code in FAQ_QUESTIONS
+    t_exe = time.perf_counter()
     if can_exec:
         try:
             for sql, params in sql_items:
@@ -177,6 +182,7 @@ def build_explanation_result(metric_code: str, question: str, today: date, accou
             estimated = bool(capped_contracts and any(r.get('value') is not None for r in rows))
         except Exception:
             rows = []
+    execute_ms = round((time.perf_counter() - t_exe) * 1000, 1)
 
     val_text = None
     if rows and rows[0].get('value') is not None:
@@ -240,8 +246,9 @@ def build_explanation_result(metric_code: str, question: str, today: date, accou
         'suggestions': suggest_rewrites(question, m.code, branches),
         'truncated': False,
         'elapsed_ms': elapsed,
-        'parsing_ms': 1.0,
+        'parsing_ms': 0.0,
         'total_ms': elapsed,
+        'stage_timings': {'validate_ms': validate_ms, 'execute_ms': execute_ms},
         'data_source': settings.DATA_BACKEND,
         'chart': 'number',
     }
@@ -294,6 +301,8 @@ def run(plan, question='高级查询', account=None, *, from_faq=False, branches
             raise HTTPException(403, '该机构不在当前账号的查询范围内。')
         plan = plan.model_copy(update={'filters': {**plan.filters, 'branch': branch}})
     plan = validate_plan(plan, today, branches=branches)
+    validated_t = time.perf_counter()
+    validate_ms = round((validated_t - started) * 1000, 1)
     m = METRICS[plan.metric]
     compiled = compile_query(plan, settings.DATA_BACKEND, as_of=today)
     sql_items = compiled if isinstance(compiled, list) else [compiled]
@@ -304,6 +313,7 @@ def run(plan, question='高级查询', account=None, *, from_faq=False, branches
         if plan.mode == 'compare':
             result[0]['label'] = '上月整月' if i == 0 else '本月截至查询日'
         rows.extend(result)
+    exec_ms = round((time.perf_counter() - validated_t) * 1000, 1)
     history = m.snapshot and plan.mode == 'trend'
     coverage = None
     if history:
@@ -382,6 +392,7 @@ def run(plan, question='高级查询', account=None, *, from_faq=False, branches
         'suggestions': suggest_rewrites(question, m.code, branches),
         'truncated': truncated,
         'elapsed_ms': elapsed,
+        'stage_timings': {'validate_ms': validate_ms, 'execute_ms': exec_ms},
         'data_source': settings.DATA_BACKEND,
         'chart': 'line' if plan.mode == 'trend' else 'bar' if plan.dimension or plan.mode == 'compare' else 'number',
     }
@@ -407,6 +418,7 @@ def safely(action, *, question='', context_metric=None, branches=None):
 
 
 def monthly_ratio_result(match, today, branches=None):
+    t0 = time.perf_counter()
     metric, month = match
     first = month_shift(today, -3)
     last = month_shift(today, 2)
@@ -428,7 +440,119 @@ def monthly_ratio_result(match, today, branches=None):
             suggestions=suggest_rewrites('', metric, branches),
             hard=True,
         )
-    return monthly_demo(metric, today, month)
+    val_ms = round((time.perf_counter() - t0) * 1000, 1)
+    res = monthly_demo(metric, today, month)
+    res['stage_timings'] = {'validate_ms': val_ms, 'execute_ms': float(res.get('elapsed_ms') or 0.0)}
+    return res
+
+
+PIPELINE_DEFS: tuple[tuple[str, str], ...] = (
+    ('receive', '接收与预处理'),
+    ('decompose', '多意图拆解'),
+    ('parse', '语义意图解析'),
+    ('validate', '口径与权限校验'),
+    ('execute', 'SQL 编译执行'),
+    ('merge', '结果融合与洞察'),
+)
+
+
+class PipelineTracker:
+    """Tracks per-node execution state, duration (ms/s), and details for SSE & audit logs."""
+
+    def __init__(self, started: float):
+        self.started = started
+        self.steps: list[dict] = [
+            {'id': sid, 'label': lbl, 'status': 'pending', 'duration_ms': None, 'duration_s': None, 'detail': ''}
+            for sid, lbl in PIPELINE_DEFS
+        ]
+        self._index = {sid: i for i, (sid, _) in enumerate(PIPELINE_DEFS)}
+        self._acc_ms: dict[str, float] = {sid: 0.0 for sid, _ in PIPELINE_DEFS}
+        self._active_id: str | None = None
+
+    def _set_dur(self, step_id: str, ms: float) -> None:
+        r_ms = round(max(0.0, ms), 1)
+        step = self.steps[self._index[step_id]]
+        step['duration_ms'] = r_ms
+        step['duration_s'] = round(r_ms / 1000.0, 3)
+
+    def start(self, step_id: str, detail: str = '') -> None:
+        if self._active_id and self._active_id != step_id:
+            prev = self.steps[self._index[self._active_id]]
+            if prev['status'] == 'running':
+                prev['status'] = 'done'
+        step = self.steps[self._index[step_id]]
+        step['status'] = 'running'
+        if detail:
+            step['detail'] = detail
+        self._active_id = step_id
+
+    def done(self, step_id: str, duration_ms: float, detail: str = '') -> None:
+        step = self.steps[self._index[step_id]]
+        step['status'] = 'done'
+        self._set_dur(step_id, duration_ms)
+        if detail:
+            step['detail'] = detail
+        if self._active_id == step_id:
+            self._active_id = None
+
+    def add_ms(self, step_id: str, delta_ms: float) -> None:
+        self._acc_ms[step_id] += max(0.0, float(delta_ms))
+        self._set_dur(step_id, self._acc_ms[step_id])
+
+    def finish_acc(self, step_id: str, detail: str = '', status: str = 'done') -> None:
+        step = self.steps[self._index[step_id]]
+        step['status'] = status
+        self._set_dur(step_id, self._acc_ms[step_id])
+        if detail:
+            step['detail'] = detail
+        if self._active_id == step_id:
+            self._active_id = None
+
+    def skip(self, step_id: str, detail: str = '') -> None:
+        step = self.steps[self._index[step_id]]
+        if step['status'] in ('pending', 'running'):
+            step['status'] = 'skipped'
+            if detail:
+                step['detail'] = detail
+            if self._active_id == step_id:
+                self._active_id = None
+
+    def fail(self, step_id: str, detail: str = '', duration_ms: float | None = None) -> None:
+        idx = self._index[step_id]
+        step = self.steps[idx]
+        step['status'] = 'error'
+        if duration_ms is not None:
+            self._set_dur(step_id, duration_ms)
+        elif self._acc_ms[step_id] > 0:
+            self._set_dur(step_id, self._acc_ms[step_id])
+        if detail:
+            step['detail'] = detail[:160]
+        for later in self.steps[idx + 1:]:
+            if later['status'] in ('pending', 'running'):
+                later['status'] = 'skipped'
+        self._active_id = None
+
+    def fail_active(self, detail: str = '', fallback_step: str = 'parse') -> None:
+        target = self._active_id or next(
+            (s['id'] for s in self.steps if s['status'] in ('running', 'pending')),
+            fallback_step,
+        )
+        self.fail(target, detail)
+
+    def snapshot(self) -> list[dict]:
+        return [dict(s) for s in self.steps]
+
+    def total_ms(self) -> float:
+        return round((time.perf_counter() - self.started) * 1000, 1)
+
+    def sse_payload(self, stage: str, message: str, active_step: str | None = None) -> dict:
+        return {
+            'stage': stage,
+            'message': message,
+            'active_step': active_step if active_step is not None else self._active_id,
+            'elapsed_ms': self.total_ms(),
+            'steps': self.snapshot(),
+        }
 
 
 def _plan_with_hybrid_engine(question: str, today: date, *, context_metric: str | None = None, branches: dict | None = None) -> Plan:
@@ -445,87 +569,427 @@ def _plan_with_hybrid_engine(question: str, today: date, *, context_metric: str 
             raise rule_err from None
 
 
+_CIRCLED_NUMS = ('①', '②', '③', '④', '⑤', '⑥')
+
+
+def _fmt_sub_value(val, unit: str) -> str:
+    if val is None:
+        return '暂无数据'
+    try:
+        num_v = float(val)
+    except (TypeError, ValueError):
+        return f'{val} {unit}'.strip()
+    if unit == '%':
+        return f'{num_v:.2f}%'
+    if unit == '元':
+        if abs(num_v) >= 1e8:
+            return f'{num_v / 1e8:,.2f} 亿元'
+        if abs(num_v) >= 1e4:
+            return f'{num_v / 1e4:,.2f} 万元'
+        return f'{num_v:,.2f} 元'
+    if float(num_v).is_integer():
+        return f'{int(num_v):,} {unit}'.strip()
+    return f'{num_v:,.2f} {unit}'.strip()
+
+
+def _summarize_sub_item(sub_q: str, res: dict, idx: int) -> dict:
+    m = res['metric']
+    p = res.get('plan') or {}
+    parser = p.get('parser') or 'rules'
+    ds = res.get('data_source') or 'mysql'
+    rows = res.get('rows') or []
+    q_scope = res.get('query_scope') or '全行汇总'
+
+    if parser == 'explain':
+        short_label = f'{m["name"]} · 口径'
+        scope_detail = '认证语义层 · 口径与血缘'
+    elif ds == 'simulation':
+        sim_period = p.get('start') or '月度'
+        sim_tag = rows[0].get('scenario', '模拟快照') if rows else '模拟快照'
+        short_label = f'{sim_period}（{sim_tag}）'
+        scope_detail = f'{sim_period} · {sim_tag}'
+    elif p.get('dimension'):
+        dim_cn = DIMENSIONS.get(p['dimension'], p['dimension'])
+        short_label = f'{q_scope} · 按{dim_cn}' if q_scope != '全行汇总' else f'按{dim_cn}'
+        scope_detail = f'生产库 · {short_label}'
+    elif p.get('start') and p.get('end'):
+        rng = str(p['start']) if p['start'] == p['end'] else f"{p['start']}~{p['end']}"
+        short_label = f'{q_scope} · {rng}' if q_scope != '全行汇总' else rng
+        scope_detail = f'生产库 · {short_label}'
+    elif res.get('as_of'):
+        short_label = f'{q_scope} · 当前' if q_scope != '全行汇总' else '全行当前'
+        scope_detail = f'生产库 · 截至 {res["as_of"]}' + (f'（{q_scope}）' if q_scope != '全行汇总' else '（全行）')
+    else:
+        short_label = q_scope
+        scope_detail = f'生产库 · {q_scope}'
+
+    is_scalar = False
+    raw_val = None
+    hint = scope_detail
+    if len(rows) == 1 and ('label' not in rows[0] or ds == 'simulation'):
+        is_scalar = True
+        raw_val = rows[0].get('value')
+    elif len(rows) >= 1:
+        if res.get('chart') == 'line':
+            last_row = rows[-1]
+            raw_val = last_row.get('value')
+            hint = f"最新期 {last_row.get('label', '')}（共 {len(rows)} 期）"
+        else:
+            valid_rows = [r for r in rows if r.get('value') is not None]
+            if valid_rows:
+                top_row = max(valid_rows, key=lambda r: float(r['value']))
+                raw_val = top_row.get('value')
+                hint = f"最高：{top_row.get('label', '')}（共 {len(rows)} 组）"
+
+    return {
+        'index': idx + 1,
+        'question': sub_q,
+        'metric': m,
+        'parser': parser,
+        'data_source': ds,
+        'short_label': short_label,
+        'scope_detail': scope_detail,
+        'is_scalar': is_scalar,
+        'value': raw_val,
+        'formatted_value': _fmt_sub_value(raw_val, m.get('unit', '')),
+        'hint': hint,
+        'summary': res.get('summary') or '',
+    }
+
+
+def _merge_multi_results(
+    full_question: str,
+    executed: list[tuple[str, dict]],
+    skipped_notes: list[str],
+    started: float,
+    branches: dict | None,
+) -> dict:
+    total_ms = round((time.perf_counter() - started) * 1000, 1)
+    if len(executed) == 1 and not skipped_notes:
+        only = executed[0][1]
+        only.setdefault('total_ms', total_ms)
+        return only
+
+    sub_infos = [_summarize_sub_item(sq, res, idx) for idx, (sq, res) in enumerate(executed)]
+    # Ensure short_label uniqueness when two sub-queries share identical scope labels
+    seen_labels: dict[str, int] = {}
+    for info in sub_infos:
+        lbl = info['short_label']
+        if lbl in seen_labels:
+            seen_labels[lbl] += 1
+            info['short_label'] = f"{info['metric']['name']} · {lbl}"
+        else:
+            seen_labels[lbl] = 1
+
+    distinct_codes = list(dict.fromkeys(r['metric']['code'] for _, r in executed))
+    same_metric = len(distinct_codes) == 1
+    all_scalar = all(info['is_scalar'] and info['value'] is not None for info in sub_infos)
+
+    first_res = executed[0][1]
+    last_code = executed[-1][1]['metric']['code']
+    primary_metric = (
+        dict(first_res['metric'])
+        if same_metric
+        else {'code': last_code, 'name': f'多意图联合分析（{len(executed)} 项子查询）', 'unit': ''}
+    )
+
+    merged_sql: list[dict] = []
+    warnings: list[str] = []
+    insights: list[str] = []
+    estimated = False
+    parsers_used: list[str] = []
+
+    for idx, ((sq, res), info) in enumerate(zip(executed, sub_infos)):
+        tag = _CIRCLED_NUMS[idx] if idx < len(_CIRCLED_NUMS) else f'({idx + 1})'
+        p_name = (res.get('plan') or {}).get('parser') or 'rules'
+        if p_name not in parsers_used:
+            parsers_used.append(p_name)
+        if res.get('estimated'):
+            estimated = True
+        for s_idx, s_item in enumerate(res.get('sql') or []):
+            prefix = f'-- [{tag} 子意图：{sq}]\n' if s_idx == 0 else f'-- [{tag} 子意图续]\n'
+            merged_sql.append({'statement': prefix + s_item['statement'].lstrip(), 'parameters': s_item.get('parameters', [])})
+
+        if p_name == 'explain' and res.get('insights'):
+            insights.append(f'**{tag} {sq}**：' + ' '.join(str(x) for x in res['insights'][:2]))
+        elif info['is_scalar']:
+            insights.append(f"**{tag} {sq}** → **{info['metric']['name']}**（{info['scope_detail']}）：**{info['formatted_value']}**")
+        else:
+            insights.append(f"**{tag} {sq}** → {res.get('summary', '')}（{info['hint']}）")
+
+        for w in res.get('warnings') or []:
+            if w not in warnings:
+                warnings.append(w)
+
+    for note in skipped_notes:
+        warnings.append(note)
+        insights.append(f'**部分子问题澄清提示**：{note}')
+
+    # Choose optimal chart & table representation
+    multi_row_candidates = [(sq, res) for (sq, res), info in zip(executed, sub_infos) if not info['is_scalar'] and len(res.get('rows') or []) > 1]
+    if same_metric and all_scalar and len(sub_infos) >= 2:
+        chart = 'bar'
+        rows = [
+            {
+                'label': info['short_label'],
+                'sub_question': info['question'],
+                'scope': info['scope_detail'],
+                'value': info['value'],
+            }
+            for info in sub_infos
+        ]
+    elif len(multi_row_candidates) == 1:
+        _, m_res = multi_row_candidates[0]
+        chart = m_res.get('chart', 'bar')
+        rows = m_res.get('rows', [])
+    else:
+        chart = 'number'
+        rows = [
+            {
+                'label': info['short_label'] if same_metric else f"{info['metric']['name']}（{info['short_label']}）",
+                'sub_question': info['question'],
+                'metric_name': info['metric']['name'],
+                'scope': info['scope_detail'],
+                'display_value': info['formatted_value'],
+                'value': info['value'],
+            }
+            for info in sub_infos
+        ]
+
+    has_sim = any(r.get('data_source') == 'simulation' for _, r in executed)
+    has_live = any(r.get('data_source') != 'simulation' for _, r in executed)
+    data_source = 'hybrid' if (has_sim and has_live) else ('simulation' if has_sim else settings.DATA_BACKEND)
+    merged_parser = 'llm' if 'llm' in parsers_used else ('explain' if parsers_used == ['explain'] else 'rules')
+
+    summary_parts = [f"{info['short_label']} {info['formatted_value']}" for info in sub_infos]
+    summary = f"已完成 {len(executed)} 个子意图联合查询：" + '；'.join(summary_parts)
+
+    return {
+        'trace_id': str(uuid.uuid4()),
+        'question': full_question,
+        'multi_intent': True,
+        'sub_results': sub_infos,
+        'plan': {
+            'mode': 'multi',
+            'parser': merged_parser,
+            'start': None,
+            'end': None,
+            'currency': 'CNY',
+            'sub_count': len(executed),
+        },
+        'metric': primary_metric,
+        'summary': summary,
+        'rows': rows,
+        'sql': merged_sql,
+        'definition': first_res.get('definition') if same_metric else '多意图并行拆解后分别按认证语义层口径独立编译执行，各子查询 SQL 与血缘均已在上方完整列出。',
+        'formula': first_res.get('formula') if same_metric else None,
+        'query_scope': f'联合查询（{len(executed)} 项）',
+        'as_of': first_res.get('as_of') if same_metric else business_today().isoformat(),
+        'estimated': estimated,
+        'data_coverage': None,
+        'warnings': warnings,
+        'insights': insights,
+        'suggestions': suggest_rewrites(full_question, last_code, branches),
+        'truncated': False,
+        'elapsed_ms': total_ms,
+        'parsing_ms': round(sum(float(r.get('parsing_ms') or 0) for _, r in executed), 1),
+        'total_ms': total_ms,
+        'data_source': data_source,
+        'chart': chart,
+    }
+
+
+def _execute_subquestion_sync(
+    sub_q: str,
+    today: date,
+    account: dict,
+    branches: dict | None,
+    *,
+    context_metric: str | None = None,
+) -> list[tuple[str, dict, str]]:
+    """Execute one decomposed sub-question; may return >1 result if LLM decomposes an unsplit multi-intent sentence."""
+    sub_start = time.perf_counter()
+    explain_code = detect_explanation_intent(sub_q, context_metric)
+    if explain_code:
+        res = build_explanation_result(explain_code, sub_q, today, account, branches)
+        return [(sub_q, res, 'faq')]
+
+    monthly = monthly_ratio_faq(sub_q, today)
+    if monthly:
+        res = monthly_ratio_result(monthly, today, branches=branches)
+        res.setdefault('total_ms', round((time.perf_counter() - sub_start) * 1000, 1))
+        return [(sub_q, res, 'faq')]
+
+    faq = faq_plan(sub_q)
+    if faq is not None:
+        parsed_t = time.perf_counter()
+        res = run(faq, sub_q, account, from_faq=True, branches=branches)
+        res['parsing_ms'] = round((parsed_t - sub_start) * 1000, 1)
+        res['total_ms'] = round((time.perf_counter() - sub_start) * 1000, 1)
+        return [(sub_q, res, 'faq')]
+
+    if account.get('role') != 'admin':
+        raise HTTPException(
+            403,
+            detail={
+                'type': 'trial_restricted',
+                'message': '为管控金融大模型 Token 算力成本，非管理员账号仅支持点击热门 FAQ 规则直查结果，不支持自由调用大模型解析。请点击页面热门 FAQ 快速查看结果，或切换管理员账号 yuehan 解锁自由问数。',
+            },
+        )
+
+    try:
+        plan = rules(sub_q, today, context_metric=context_metric, branches=branches)
+        plan_pairs = [(sub_q, plan)]
+        intent_kind = 'faq'
+    except Clarification as rule_err:
+        if rule_err.hard:
+            raise
+        try:
+            plan_pairs = llm_multi_plan(sub_q, today, context_metric=context_metric, branches=branches)
+            intent_kind = 'llm_sql'
+        except ModelUnavailable:
+            raise rule_err from None
+
+    parsed_t = time.perf_counter()
+    out: list[tuple[str, dict, str]] = []
+    for item_q, item_plan in plan_pairs:
+        res = run(item_plan, item_q, account, from_faq=False, branches=branches)
+        res['parsing_ms'] = round((parsed_t - sub_start) * 1000, 1)
+        res['total_ms'] = round((time.perf_counter() - sub_start) * 1000, 1)
+        out.append((item_q, res, intent_kind))
+    return out
+
+
+_CHANNEL_LABELS: dict[str, str] = {
+    'explain': '口径血缘',
+    'monthly': '月度快照',
+    'faq': 'FAQ 直达',
+    'rules': '规则编译',
+    'llm': '大模型解析',
+}
+
+
+def _summarize_channels(channels: list[str]) -> str:
+    seen = list(dict.fromkeys(_CHANNEL_LABELS.get(c, c) for c in channels if c))
+    return ' + '.join(seen) if seen else '规则编译'
+
+
 @app.post('/api/ask')
 def ask(request: Question, account=Depends(current_account)):
     total_start = time.perf_counter()
+    tracker = PipelineTracker(total_start)
+    t_recv = time.perf_counter()
     branches = get_branch_catalog()
+    tracker.done('receive', (time.perf_counter() - t_recv) * 1000, f'已接收 · 加载 {len((branches or {}).get("branches") or [])} 个一级分行')
 
     def action():
         today = business_today()
-        explain_code = detect_explanation_intent(request.question, request.context_metric)
-        if explain_code:
-            res = build_explanation_result(explain_code, request.question, today, account, branches)
-            record_query_event(
-                trace_id=res['trace_id'],
-                username=account['username'],
-                question=request.question,
-                intent_type='faq',
-                metric_code=explain_code,
-                sql_text=(res.get('sql') or [{}])[0].get('statement', ''),
-                sql_valid=True,
-                elapsed_ms=res['total_ms'],
-            )
-            return res
+        t_dec = time.perf_counter()
+        sub_specs = split_subquestions(request.question, context_metric=request.context_metric, branches=branches)
+        skipped_notes: list[str] = []
+        if len(sub_specs) > 4:
+            skipped_notes.append(f'单次复合提问最多同时执行前 4 个子意图（共检测到 {len(sub_specs)} 个），其余问题请继续追问。')
+            sub_specs = sub_specs[:4]
+        tracker.done('decompose', (time.perf_counter() - t_dec) * 1000, '单意图直通' if len(sub_specs) <= 1 else f'拆解为 {len(sub_specs)} 个子意图')
 
-        monthly = monthly_ratio_faq(request.question, today)
-        if monthly:
-            res = monthly_ratio_result(monthly, today, branches=branches)
-            record_query_event(
-                trace_id=res.get('trace_id', ''),
-                username=account['username'],
-                question=request.question,
-                intent_type='faq',
-                metric_code=res.get('metric', {}).get('code', ''),
-                sql_text=(res.get('sql') or [{}])[0].get('statement', ''),
-                sql_valid=True,
-                elapsed_ms=(time.perf_counter() - total_start) * 1000,
-            )
-            return res
+        executed: list[tuple[str, dict]] = []
+        last_err: Clarification | None = None
+        carry_metric = request.context_metric
+        intent_kinds: list[str] = []
+        channels: list[str] = []
+        total_sql_cnt = 0
+        total_rows_cnt = 0
 
-        faq = faq_plan(request.question)
-        if faq is None and account.get('role') != 'admin':
-            raise HTTPException(
-                403,
-                detail={
-                    'type': 'trial_restricted',
-                    'message': '为管控金融大模型 Token 算力成本，非管理员账号仅支持点击热门 FAQ 规则直查结果，不支持自由调用大模型解析。请点击页面热门 FAQ 快速查看结果，或切换管理员账号 yuehan 解锁自由问数。',
-                },
-            )
-        plan = faq or _plan_with_hybrid_engine(
-            request.question, today, context_metric=request.context_metric, branches=branches
-        )
-        parsed = time.perf_counter()
-        result = run(plan, request.question, account, from_faq=faq is not None, branches=branches)
-        result['parsing_ms'] = round((parsed - total_start) * 1000, 1)
-        result['total_ms'] = round((time.perf_counter() - total_start) * 1000, 1)
+        for sub_q, inherited_metric in sub_specs:
+            eff_ctx = inherited_metric or carry_metric
+            sub_t0 = time.perf_counter()
+            try:
+                items = _execute_subquestion_sync(sub_q, today, account, branches, context_metric=eff_ctx)
+                for rq, rdict, ikind in items:
+                    executed.append((rq, rdict))
+                    intent_kinds.append(ikind)
+                    p_mode = (rdict.get('plan') or {}).get('parser') or 'rules'
+                    channels.append('monthly' if rdict.get('data_source') == 'simulation' else p_mode)
+                    st = rdict.get('stage_timings') or {}
+                    val_ms = float(st.get('validate_ms') or 0.0)
+                    exe_ms = float(st.get('execute_ms') or rdict.get('elapsed_ms') or 0.0)
+                    parse_ms = float(rdict['parsing_ms']) if rdict.get('parsing_ms') is not None else max(0.0, (time.perf_counter() - sub_t0) * 1000 - val_ms - exe_ms)
+                    tracker.add_ms('parse', parse_ms)
+                    tracker.add_ms('validate', val_ms)
+                    tracker.add_ms('execute', exe_ms)
+                    total_sql_cnt += len(rdict.get('sql') or [])
+                    total_rows_cnt += len(rdict.get('rows') or [])
+                    carry_metric = rdict['metric']['code']
+            except Clarification as sub_err:
+                tracker.add_ms('parse', (time.perf_counter() - sub_t0) * 1000)
+                if len(sub_specs) == 1:
+                    tracker.fail('parse', str(sub_err))
+                    raise
+                last_err = sub_err
+                skipped_notes.append(f'子问题「{sub_q}」未能直接出数：{sub_err}')
+
+        if not executed:
+            if last_err is not None:
+                tracker.fail('parse', str(last_err))
+                raise last_err
+            tracker.fail('parse', '未识别到可执行的金融指标查询')
+            raise Clarification('未识别到可执行的金融指标查询，请补充指标名称。', suggestions=suggest_rewrites(request.question, request.context_metric, branches))
+
+        tracker.finish_acc('parse', _summarize_channels(channels))
+        tracker.finish_acc('validate', '白名单口径与 RBAC 通过')
+        tracker.finish_acc('execute', f'{total_sql_cnt} 条只读 SQL · {total_rows_cnt} 行')
+
+        t_merge = time.perf_counter()
+        final_res = _merge_multi_results(request.question, executed, skipped_notes, total_start, branches)
+        tracker.done('merge', (time.perf_counter() - t_merge) * 1000, '多子结果融合完成' if len(executed) > 1 else '摘要与图表载荷就绪')
+        final_res['pipeline_steps'] = tracker.snapshot()
+        final_res['total_ms'] = tracker.total_ms()
         record_query_event(
-            trace_id=result['trace_id'],
+            trace_id=final_res.get('trace_id', ''),
             username=account['username'],
             question=request.question,
-            intent_type='faq' if faq is not None else 'llm_sql',
-            metric_code=result['metric']['code'],
-            sql_text=(result.get('sql') or [{}])[0].get('statement', ''),
+            intent_type='llm_sql' if 'llm_sql' in intent_kinds else 'faq',
+            metric_code=final_res['metric']['code'],
+            sql_text=(final_res.get('sql') or [{}])[0].get('statement', ''),
             sql_valid=True,
-            elapsed_ms=result['total_ms'],
+            elapsed_ms=final_res['total_ms'],
+            pipeline_steps=final_res['pipeline_steps'],
         )
-        logger.info('trace=%s parser=%s parsing_ms=%s total_ms=%s', result['trace_id'], plan.parser, result['parsing_ms'], result['total_ms'])
-        return result
+        return final_res
 
     try:
         return safely(action, question=request.question, context_metric=request.context_metric, branches=branches)
     except HTTPException as exc:
         detail = exc.detail
-        elapsed = (time.perf_counter() - total_start) * 1000
-        if isinstance(detail, dict) and detail.get('type') == 'clarification':
-            record_query_event(
-                trace_id='',
-                username=account['username'],
-                question=request.question,
-                intent_type='clarification',
-                sql_valid=True,
-                elapsed_ms=elapsed,
-                error_message=str(detail.get('message', '')),
-            )
+        elapsed = tracker.total_ms()
+        msg = str(detail.get('message') if isinstance(detail, dict) else detail)
+        if not any(s['status'] == 'error' for s in tracker.steps):
+            tracker.fail_active(msg)
+        steps_snap = tracker.snapshot()
+        if isinstance(detail, dict):
+            detail['pipeline_steps'] = steps_snap
+            if detail.get('type') == 'clarification':
+                record_query_event(
+                    trace_id='',
+                    username=account['username'],
+                    question=request.question,
+                    intent_type='clarification',
+                    sql_valid=True,
+                    elapsed_ms=elapsed,
+                    error_message=msg,
+                    pipeline_steps=steps_snap,
+                )
+            elif exc.status_code != 403:
+                record_query_event(
+                    trace_id='',
+                    username=account['username'],
+                    question=request.question,
+                    intent_type='error',
+                    sql_valid=False,
+                    elapsed_ms=elapsed,
+                    error_message=msg,
+                    pipeline_steps=steps_snap,
+                )
         elif exc.status_code != 403:
             record_query_event(
                 trace_id='',
@@ -534,7 +998,8 @@ def ask(request: Question, account=Depends(current_account)):
                 intent_type='error',
                 sql_valid=False,
                 elapsed_ms=elapsed,
-                error_message=str(detail.get('message') if isinstance(detail, dict) else detail),
+                error_message=msg,
+                pipeline_steps=steps_snap,
             )
         raise
 
@@ -547,109 +1012,267 @@ def event(name, data):
 def stream_ask(request: Question, account=Depends(current_account)):
     async def events():
         started = time.perf_counter()
+        tracker = PipelineTracker(started)
+        tracker.start('receive', '正在加载语义上下文与机构目录')
+        yield event('progress', tracker.sse_payload('received', '已收到问题，正在预处理', 'receive'))
         branches = await run_in_threadpool(get_branch_catalog)
-        yield event('progress', {'stage': 'received', 'message': '已收到问题'})
+        branch_cnt = len((branches or {}).get('branches') or [])
+        tracker.done('receive', (time.perf_counter() - started) * 1000, f'机构目录就绪（{branch_cnt} 个分行）')
         try:
             today = business_today()
-            explain_code = detect_explanation_intent(request.question, request.context_metric)
-            if explain_code:
-                yield event('progress', {'stage': 'faq', 'message': '已识别口径解释意图，正在读取认证语义层与血缘'})
-                result = await run_in_threadpool(
-                    build_explanation_result, explain_code, request.question, today, account, branches
-                )
-                record_query_event(
-                    trace_id=result['trace_id'],
-                    username=account['username'],
-                    question=request.question,
-                    intent_type='faq',
-                    metric_code=explain_code,
-                    sql_text=(result.get('sql') or [{}])[0].get('statement', ''),
-                    sql_valid=True,
-                    elapsed_ms=result['total_ms'],
-                )
-                yield event('final', result)
-                return
+            tracker.start('decompose', '正在检测复合多意图与省略槽位')
+            yield event('progress', tracker.sse_payload('received', '正在进行多意图拆解与槽位继承', 'decompose'))
+            t_dec = time.perf_counter()
+            sub_specs = split_subquestions(request.question, context_metric=request.context_metric, branches=branches)
+            skipped_notes: list[str] = []
+            if len(sub_specs) > 4:
+                skipped_notes.append(f'单次复合提问最多同时执行前 4 个子意图（共检测到 {len(sub_specs)} 个），其余问题请继续追问。')
+                sub_specs = sub_specs[:4]
 
-            monthly = monthly_ratio_faq(request.question, today)
-            if monthly:
-                yield event('progress', {'stage': 'query', 'message': '正在查询对应月份的模拟数据'})
-                result = await run_in_threadpool(monthly_ratio_result, monthly, today, branches)
-                record_query_event(
-                    trace_id=result.get('trace_id', ''),
-                    username=account['username'],
-                    question=request.question,
-                    intent_type='faq',
-                    metric_code=result.get('metric', {}).get('code', ''),
-                    sql_text=(result.get('sql') or [{}])[0].get('statement', ''),
-                    sql_valid=True,
-                    elapsed_ms=(time.perf_counter() - started) * 1000,
-                )
-                yield event('final', result)
-                return
+            is_multi = len(sub_specs) > 1
+            tracker.done(
+                'decompose',
+                (time.perf_counter() - t_dec) * 1000,
+                f'拆解为 {len(sub_specs)} 个子意图' if is_multi else '单意图直通',
+            )
+            yield event(
+                'progress',
+                tracker.sse_payload(
+                    'faq',
+                    f'已识别复合多意图（共 {len(sub_specs)} 个子问题），正在逐项独立路由执行' if is_multi else '单意图解析完成，正在匹配语义路由',
+                    'parse',
+                ),
+            )
 
-            faq = faq_plan(request.question)
-            plan = faq
-            if plan:
-                yield event('progress', {'stage': 'faq', 'message': '命中高频语义指标（0 Token 规则直达）'})
-            else:
-                if account.get('role') != 'admin':
-                    yield event(
-                        'failure',
-                        {
-                            'kind': 'trial_restricted',
-                            'message': '为管控金融大模型 Token 算力成本，非管理员账号仅支持点击热门 FAQ 规则直查结果，不支持自由调用大模型解析。请点击首页热门 FAQ 秒看结果，或切换管理员账号 yuehan 解锁自由大模型问数。',
-                            'retry': False,
-                        },
-                    )
-                    return
-                # Try fast semantic rule parser first (<5ms), escalate soft misses to LLM (26s timeout)
+            executed: list[tuple[str, dict]] = []
+            last_err: Clarification | None = None
+            carry_metric = request.context_metric
+            intent_kinds: list[str] = []
+            channels: list[str] = []
+            total_sql_cnt = 0
+            total_rows_cnt = 0
+
+            for idx, (sub_q, inherited_metric) in enumerate(sub_specs):
+                eff_ctx = inherited_metric or carry_metric
+                tag_prefix = f'[{idx + 1}/{len(sub_specs)}] ' if is_multi else ''
+                t_parse = time.perf_counter()
+                parse_recorded = False
                 try:
-                    plan = rules(request.question, today, context_metric=request.context_metric, branches=branches)
-                    yield event('progress', {'stage': 'faq', 'message': '命中金融语义规则编译器（极速直达）'})
-                except Clarification as rule_err:
-                    if rule_err.hard:
-                        raise rule_err
-                    yield event('progress', {'stage': 'model', 'message': '正在调用大模型解析金融语义意图'})
-                    try:
-                        plan = await asyncio.wait_for(
+                    tracker.start('parse', f'{tag_prefix}正在识别语义意图')
+                    explain_code = detect_explanation_intent(sub_q, eff_ctx)
+                    if explain_code:
+                        sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                        tracker.add_ms('parse', sub_parse_ms)
+                        parse_recorded = True
+                        channels.append('explain')
+                        tracker.finish_acc('parse', _summarize_channels(channels))
+                        tracker.start('execute', f'{tag_prefix}读取认证语义层与血缘')
+                        yield event('progress', tracker.sse_payload('faq', f'{tag_prefix}已识别口径解释意图，正在读取认证语义层与血缘', 'execute'))
+                        res = await run_in_threadpool(build_explanation_result, explain_code, sub_q, today, account, branches)
+                        st = res.get('stage_timings') or {}
+                        val_ms = float(st['validate_ms']) if st.get('validate_ms') is not None else 0.0
+                        exe_ms = float(st['execute_ms']) if st.get('execute_ms') is not None else float(res.get('elapsed_ms') or 0.0)
+                        tracker.add_ms('validate', val_ms)
+                        tracker.add_ms('execute', exe_ms)
+                        res['parsing_ms'] = round(sub_parse_ms, 1)
+                        total_sql_cnt += len(res.get('sql') or [])
+                        total_rows_cnt += len(res.get('rows') or [])
+                        executed.append((sub_q, res))
+                        intent_kinds.append('faq')
+                        carry_metric = explain_code
+                        continue
+
+                    monthly = monthly_ratio_faq(sub_q, today)
+                    if monthly:
+                        sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                        tracker.add_ms('parse', sub_parse_ms)
+                        parse_recorded = True
+                        channels.append('monthly')
+                        tracker.finish_acc('parse', _summarize_channels(channels))
+                        tracker.start('validate', f'{tag_prefix}校验月度快照区间')
+                        yield event('progress', tracker.sse_payload('query', f'{tag_prefix}正在校验并查询对应月份的模拟快照', 'validate'))
+                        res = await run_in_threadpool(monthly_ratio_result, monthly, today, branches)
+                        st = res.get('stage_timings') or {}
+                        val_ms = float(st['validate_ms']) if st.get('validate_ms') is not None else 0.0
+                        exe_ms = float(st['execute_ms']) if st.get('execute_ms') is not None else float(res.get('elapsed_ms') or 0.0)
+                        tracker.add_ms('validate', val_ms)
+                        tracker.add_ms('execute', exe_ms)
+                        res['parsing_ms'] = round(sub_parse_ms, 1)
+                        res.setdefault('total_ms', round((time.perf_counter() - t_parse) * 1000, 1))
+                        total_sql_cnt += len(res.get('sql') or [])
+                        total_rows_cnt += len(res.get('rows') or [])
+                        executed.append((sub_q, res))
+                        intent_kinds.append('faq')
+                        carry_metric = res['metric']['code']
+                        continue
+
+                    faq = faq_plan(sub_q)
+                    if faq is not None:
+                        sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                        tracker.add_ms('parse', sub_parse_ms)
+                        parse_recorded = True
+                        channels.append('faq')
+                        tracker.finish_acc('parse', _summarize_channels(channels))
+                        tracker.start('validate', f'{tag_prefix}校验口径与机构权限')
+                        yield event('progress', tracker.sse_payload('faq', f'{tag_prefix}命中高频语义指标（0 Token 规则直达）', 'validate'))
+                        res = await asyncio.wait_for(
                             run_in_threadpool(
-                                llm_plan,
-                                request.question,
-                                today,
-                                context_metric=request.context_metric,
+                                safely,
+                                lambda f=faq, sq=sub_q: run(f, sq, account, from_faq=True, branches=branches),
+                                question=sub_q,
+                                context_metric=eff_ctx,
                                 branches=branches,
                             ),
-                            timeout=26,
+                            timeout=15,
                         )
-                    except (ModelUnavailable, TimeoutError):
-                        raise rule_err from None
+                        st = res.get('stage_timings') or {}
+                        val_ms = float(st['validate_ms']) if st.get('validate_ms') is not None else 0.0
+                        exe_ms = float(st['execute_ms']) if st.get('execute_ms') is not None else float(res.get('elapsed_ms') or 0.0)
+                        tracker.add_ms('validate', val_ms)
+                        tracker.add_ms('execute', exe_ms)
+                        res['parsing_ms'] = round(sub_parse_ms, 1)
+                        res['total_ms'] = round((time.perf_counter() - t_parse) * 1000, 1)
+                        total_sql_cnt += len(res.get('sql') or [])
+                        total_rows_cnt += len(res.get('rows') or [])
+                        executed.append((sub_q, res))
+                        intent_kinds.append('faq')
+                        carry_metric = res['metric']['code']
+                        continue
 
-            parsed = time.perf_counter()
-            yield event('progress', {'stage': 'query', 'message': '正在执行受控只读 SQL'})
-            result = await asyncio.wait_for(
-                run_in_threadpool(
-                    safely,
-                    lambda: run(plan, request.question, account, from_faq=faq is not None, branches=branches),
-                    question=request.question,
-                    context_metric=request.context_metric,
-                    branches=branches,
-                ),
-                timeout=15,
-            )
-            result['parsing_ms'] = round((parsed - started) * 1000, 1)
-            result['total_ms'] = round((time.perf_counter() - started) * 1000, 1)
+                    if account.get('role') != 'admin':
+                        err_msg = '为管控金融大模型 Token 算力成本，非管理员账号仅支持点击热门 FAQ 规则直查结果，不支持自由调用大模型解析。请点击首页热门 FAQ 秒看结果，或切换管理员账号 yuehan 解锁自由大模型问数。'
+                        tracker.fail('parse', '只读账号仅支持热门 FAQ 直达', (time.perf_counter() - t_parse) * 1000)
+                        yield event(
+                            'failure',
+                            {
+                                'kind': 'trial_restricted',
+                                'message': err_msg,
+                                'retry': False,
+                                'total_ms': tracker.total_ms(),
+                                'pipeline_steps': tracker.snapshot(),
+                            },
+                        )
+                        return
+
+                    try:
+                        plan = rules(sub_q, today, context_metric=eff_ctx, branches=branches)
+                        plan_pairs = [(sub_q, plan)]
+                        ikind = 'faq'
+                        channels.append('rules')
+                        sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                        tracker.add_ms('parse', sub_parse_ms)
+                        parse_recorded = True
+                        tracker.finish_acc('parse', _summarize_channels(channels))
+                        yield event('progress', tracker.sse_payload('faq', f'{tag_prefix}命中金融语义规则编译器（极速直达）', 'validate'))
+                    except Clarification as rule_err:
+                        if rule_err.hard:
+                            sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                            tracker.add_ms('parse', sub_parse_ms)
+                            parse_recorded = True
+                            raise rule_err
+                        yield event('progress', tracker.sse_payload('model', f'{tag_prefix}正在调用大模型解析金融语义意图', 'parse'))
+                        try:
+                            plan_pairs = await asyncio.wait_for(
+                                run_in_threadpool(
+                                    llm_multi_plan,
+                                    sub_q,
+                                    today,
+                                    context_metric=eff_ctx,
+                                    branches=branches,
+                                ),
+                                timeout=26,
+                            )
+                            ikind = 'llm_sql'
+                            channels.append('llm')
+                            sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                            tracker.add_ms('parse', sub_parse_ms)
+                            parse_recorded = True
+                            tracker.finish_acc('parse', _summarize_channels(channels))
+                        except (ModelUnavailable, TimeoutError):
+                            sub_parse_ms = (time.perf_counter() - t_parse) * 1000
+                            tracker.add_ms('parse', sub_parse_ms)
+                            parse_recorded = True
+                            raise rule_err from None
+
+                    tracker.start('validate', f'{tag_prefix}校验指标口径与 RBAC 权限')
+                    tracker.start('execute', f'{tag_prefix}正在执行受控只读 SQL')
+                    yield event('progress', tracker.sse_payload('query', f'{tag_prefix}正在执行受控只读 SQL', 'execute'))
+                    for item_q, item_plan in plan_pairs:
+                        res = await asyncio.wait_for(
+                            run_in_threadpool(
+                                safely,
+                                lambda p=item_plan, iq=item_q: run(p, iq, account, from_faq=False, branches=branches),
+                                question=item_q,
+                                context_metric=eff_ctx,
+                                branches=branches,
+                            ),
+                            timeout=15,
+                        )
+                        st = res.get('stage_timings') or {}
+                        val_ms = float(st['validate_ms']) if st.get('validate_ms') is not None else 0.0
+                        exe_ms = float(st['execute_ms']) if st.get('execute_ms') is not None else float(res.get('elapsed_ms') or 0.0)
+                        tracker.add_ms('validate', val_ms)
+                        tracker.add_ms('execute', exe_ms)
+                        res['parsing_ms'] = round(sub_parse_ms, 1)
+                        res['total_ms'] = round((time.perf_counter() - t_parse) * 1000, 1)
+                        total_sql_cnt += len(res.get('sql') or [])
+                        total_rows_cnt += len(res.get('rows') or [])
+                        executed.append((item_q, res))
+                        intent_kinds.append(ikind)
+                        carry_metric = res['metric']['code']
+                except Clarification as sub_err:
+                    if not parse_recorded:
+                        tracker.add_ms('parse', (time.perf_counter() - t_parse) * 1000)
+                    if not is_multi:
+                        fail_step = 'validate' if tracker._active_id in ('validate', 'execute') else 'parse'
+                        tracker.fail(fail_step, str(sub_err))
+                        raise
+                    last_err = sub_err
+                    skipped_notes.append(f'子问题「{sub_q}」未能直接出数：{sub_err}')
+                except HTTPException as http_exc:
+                    if not is_multi or http_exc.status_code == 403 or not isinstance(http_exc.detail, dict) or http_exc.detail.get('type') != 'clarification':
+                        msg_err = str(http_exc.detail.get('message') if isinstance(http_exc.detail, dict) else http_exc.detail)
+                        tracker.fail('validate', msg_err)
+                        raise
+                    msg = str(http_exc.detail.get('message') or '')
+                    last_err = Clarification(msg, suggestions=http_exc.detail.get('suggestions') or [])
+                    skipped_notes.append(f'子问题「{sub_q}」未能直接出数：{msg}')
+
+            if not executed:
+                if last_err is not None:
+                    tracker.fail('parse', str(last_err))
+                    raise last_err
+                tracker.fail('parse', '未识别到可执行的金融指标查询')
+                raise Clarification('未识别到可执行的金融指标查询，请补充指标名称。', suggestions=suggest_rewrites(request.question, request.context_metric, branches))
+
+            tracker.finish_acc('parse', _summarize_channels(channels))
+            tracker.finish_acc('validate', '口径白名单与 RBAC 通过')
+            tracker.finish_acc('execute', f'{total_sql_cnt} 条只读 SQL · {total_rows_cnt} 行')
+            tracker.start('merge', '正在融合结果、生成洞察与写入审计日志')
+            yield event('progress', tracker.sse_payload('merge', '正在合成指标摘要与交互图表', 'merge'))
+
+            t_merge = time.perf_counter()
+            final_result = _merge_multi_results(request.question, executed, skipped_notes, started, branches)
+            tracker.done('merge', (time.perf_counter() - t_merge) * 1000, f'已融合 {len(executed)} 项子结果' if len(executed) > 1 else '摘要与图表载荷就绪')
+            final_result['pipeline_steps'] = tracker.snapshot()
+            final_result['total_ms'] = tracker.total_ms()
             record_query_event(
-                trace_id=result['trace_id'],
+                trace_id=final_result['trace_id'],
                 username=account['username'],
                 question=request.question,
-                intent_type='faq' if faq is not None else 'llm_sql',
-                metric_code=result['metric']['code'],
-                sql_text=(result.get('sql') or [{}])[0].get('statement', ''),
+                intent_type='llm_sql' if 'llm_sql' in intent_kinds else 'faq',
+                metric_code=final_result['metric']['code'],
+                sql_text=(final_result.get('sql') or [{}])[0].get('statement', ''),
                 sql_valid=True,
-                elapsed_ms=result['total_ms'],
+                elapsed_ms=final_result['total_ms'],
+                pipeline_steps=final_result['pipeline_steps'],
             )
-            yield event('final', result)
+            yield event('final', final_result)
         except Clarification as error:
+            if not any(s['status'] == 'error' for s in tracker.steps):
+                tracker.fail_active(str(error))
+            steps_snap = tracker.snapshot()
+            tot_ms = tracker.total_ms()
             sugs = error.suggestions or suggest_rewrites(request.question, error.metric_code or request.context_metric, branches)
             record_query_event(
                 trace_id='',
@@ -657,26 +1280,36 @@ def stream_ask(request: Question, account=Depends(current_account)):
                 question=request.question,
                 intent_type='clarification',
                 sql_valid=True,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
+                elapsed_ms=tot_ms,
                 error_message=str(error),
+                pipeline_steps=steps_snap,
             )
-            yield event('failure', {'kind': 'clarification', 'message': str(error), 'suggestions': sugs, 'retry': False})
+            yield event('failure', {'kind': 'clarification', 'message': str(error), 'suggestions': sugs, 'retry': False, 'total_ms': tot_ms, 'pipeline_steps': steps_snap})
         except ModelUnavailable as error:
+            if not any(s['status'] == 'error' for s in tracker.steps):
+                tracker.fail('parse', str(error))
+            steps_snap = tracker.snapshot()
+            tot_ms = tracker.total_ms()
             record_query_event(
                 trace_id='',
                 username=account['username'],
                 question=request.question,
                 intent_type='error',
                 sql_valid=False,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
+                elapsed_ms=tot_ms,
                 error_message=str(error),
+                pipeline_steps=steps_snap,
             )
-            yield event('failure', {'kind': 'error', 'message': str(error), 'retry': True})
+            yield event('failure', {'kind': 'error', 'message': str(error), 'retry': True, 'total_ms': tot_ms, 'pipeline_steps': steps_snap})
         except HTTPException as error:
             detail = error.detail
             kind = detail.get('type') if isinstance(detail, dict) else 'error'
             msg = detail.get('message') if isinstance(detail, dict) else str(detail)
             sugs = detail.get('suggestions') if isinstance(detail, dict) else None
+            if not any(s['status'] == 'error' for s in tracker.steps):
+                tracker.fail_active(msg)
+            steps_snap = tracker.snapshot()
+            tot_ms = tracker.total_ms()
             if kind == 'clarification':
                 record_query_event(
                     trace_id='',
@@ -684,8 +1317,9 @@ def stream_ask(request: Question, account=Depends(current_account)):
                     question=request.question,
                     intent_type='clarification',
                     sql_valid=True,
-                    elapsed_ms=(time.perf_counter() - started) * 1000,
+                    elapsed_ms=tot_ms,
                     error_message=msg,
+                    pipeline_steps=steps_snap,
                 )
             elif error.status_code != 403:
                 record_query_event(
@@ -694,21 +1328,27 @@ def stream_ask(request: Question, account=Depends(current_account)):
                     question=request.question,
                     intent_type='error',
                     sql_valid=False,
-                    elapsed_ms=(time.perf_counter() - started) * 1000,
+                    elapsed_ms=tot_ms,
                     error_message=msg,
+                    pipeline_steps=steps_snap,
                 )
-            yield event('failure', {'kind': kind, 'message': msg, 'suggestions': sugs, 'retry': error.status_code >= 500})
+            yield event('failure', {'kind': kind, 'message': msg, 'suggestions': sugs, 'retry': error.status_code >= 500, 'total_ms': tot_ms, 'pipeline_steps': steps_snap})
         except TimeoutError:
+            if not any(s['status'] == 'error' for s in tracker.steps):
+                tracker.fail_active('处理超时')
+            steps_snap = tracker.snapshot()
+            tot_ms = tracker.total_ms()
             record_query_event(
                 trace_id='',
                 username=account['username'],
                 question=request.question,
                 intent_type='error',
                 sql_valid=False,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
+                elapsed_ms=tot_ms,
                 error_message='处理超时',
+                pipeline_steps=steps_snap,
             )
-            yield event('failure', {'kind': 'error', 'message': '处理超时，请重试。', 'retry': True})
+            yield event('failure', {'kind': 'error', 'message': '处理超时，请重试。', 'retry': True, 'total_ms': tot_ms, 'pipeline_steps': steps_snap})
 
     return StreamingResponse(
         events(),
